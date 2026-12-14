@@ -13,7 +13,7 @@ const { protect, authorize } = require('../middleware/authMiddleware');
 router.post('/login', loginUser);
 
 router.route('/')
-  .get(protect, getUsers)
+  .get(protect, authorize('Superadmin', 'Admin'), getUsers)
   .post(protect, authorize('Superadmin', 'Admin'), createUser);
 
 router.get('/profile', protect, getUserProfile);

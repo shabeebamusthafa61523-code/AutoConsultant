@@ -8,6 +8,7 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 
 const connectDB = require('./config/db');
 const { errorHandler } = require('./middleware/errorHandler');
+const { protect } = require('./middleware/authMiddleware');
 
 // Route imports
 const dashboardRoutes = require('./routes/dashboardRoutes');
@@ -40,8 +41,8 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Serve uploaded documents securely
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Serve uploaded documents securely (authenticated users only)
+app.use('/uploads', protect, express.static(path.join(__dirname, 'uploads')));
 
 // Health Check Route
 app.get('/api/health', (req, res) => {

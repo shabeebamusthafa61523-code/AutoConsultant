@@ -85,8 +85,21 @@ const createUser = async (req, res, next) => {
   try {
     const { username, email, password, name, role } = req.body;
 
+    if (!username || !email || !password || !name) {
+      res.status(400);
+      throw new Error('Name, username, email, and password are required.');
+    }
+
+    if (role === 'Superadmin' && req.user?.role !== 'Superadmin') {
+      res.status(403);
+      throw new Error('Only a Superadmin can create a Superadmin account.');
+    }
+
     const userExists = await User.findOne({
-      $or: [{ username: username.toLowerCase() }, { email: email.toLowerCase() }]
+      $or: [
+        { username: String(username).trim().toLowerCase() },
+        { email: String(email).trim().toLowerCase() }
+      ]
     });
 
     if (userExists) {
@@ -126,6 +139,16 @@ const updateUser = async (req, res, next) => {
       throw new Error('User not found');
     }
 
+    if (user.role === 'Superadmin' && req.user?.role !== 'Superadmin') {
+      res.status(403);
+      throw new Error('Only a Superadmin can modify a Superadmin account.');
+    }
+
+    if (req.body.role === 'Superadmin' && req.user?.role !== 'Superadmin') {
+      res.status(403);
+      throw new Error('Only a Superadmin can assign the Superadmin role.');
+    }
+
     user.name = req.body.name || user.name;
     user.email = req.body.email || user.email;
     user.username = req.body.username || user.username;
@@ -162,7 +185,21 @@ const deleteUser = async (req, res, next) => {
       throw new Error('User not found');
     }
 
+    if (user.role === 'Superadmin' && req.user?.role !== 'Superadmin') {
+      res.status(403);
+      throw new Error('Only a Superadmin can modify a Superadmin account.');
+    }
+
+    if (req.body.role === 'Superadmin' && req.user?.role !== 'Superadmin') {
+      res.status(403);
+      throw new Error('Only a Superadmin can assign the Superadmin role.');
+    }
+
     if (user.role === 'Superadmin') {
+      if (req.user?.role !== 'Superadmin') {
+        res.status(403);
+        throw new Error('Only a Superadmin can delete a Superadmin account.');
+      }
       const superadminCount = await User.countDocuments({ role: 'Superadmin' });
       if (superadminCount <= 1) {
         res.status(400);

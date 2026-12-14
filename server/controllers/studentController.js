@@ -998,11 +998,13 @@ const deleteStudent = async (req, res, next) => {
       throw new Error('Student not found');
     }
 
-    // Clean up linked classes, payments, attendance
+    // Clean up linked applications, classes, payments, attendance, and documents
     await Promise.all([
+      Application.deleteMany({ student: student._id }),
       Class.deleteMany({ student: student._id }),
       Payment.deleteMany({ student: student._id }),
-      Attendance.deleteMany({ student: student._id })
+      Attendance.deleteMany({ student: student._id }),
+      StudentDocument.deleteMany({ student: student._id })
     ]);
 
     await Student.findByIdAndDelete(req.params.id);

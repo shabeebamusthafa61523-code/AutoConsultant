@@ -3,6 +3,7 @@ const Application = require('../models/Application');
 const Student = require('../models/Student');
 const Payment = require('../models/Payment');
 const Class = require('../models/Class');
+const StudentDocument = require('../models/StudentDocument');
 const AuditLog = require('../models/AuditLog');
 const generateApplicationId = require('../utils/generateApplicationId');
 
@@ -559,6 +560,13 @@ const deleteApplication = async (req, res, next) => {
       res.status(404);
       throw new Error('Application not found');
     }
+
+    // Unlink child records so no dangling application references remain
+    await Promise.all([
+      Payment.updateMany({ application: app._id }, { $set: { application: null, applicationId: '' } }),
+      Class.updateMany({ application: app._id }, { $set: { application: null, applicationId: '' } }),
+      StudentDocument.updateMany({ application: app._id }, { $set: { application: null, applicationId: '' } })
+    ]);
 
     await Application.findByIdAndDelete(id);
 

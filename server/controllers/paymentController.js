@@ -43,7 +43,7 @@ const updateStudentPaymentTotals = async (studentId, applicationId = null) => {
     advanceAmount: totalAdvance
   });
 
-  // Also update Application ledger breakdown
+  // Also update Application ledger breakdown (per-application to avoid cross-application corruption)
   let app = null;
   if (applicationId && mongoose.Types.ObjectId.isValid(applicationId)) {
     app = await Application.findById(applicationId);
@@ -52,9 +52,28 @@ const updateStudentPaymentTotals = async (studentId, applicationId = null) => {
   }
 
   if (app && app.feeStructure) {
-    const net = Number(app.feeStructure.netPayable) || 9000;
-    app.feeStructure.totalReceived = totalReceived;
-    app.feeStructure.balanceDue = Math.max(0, net - totalReceived);
+    const appPayments = await Payment.find({
+      application: app._id,
+      status: { $ne: 'Cancelled' }
+    });
+
+    let appTotalReceived = 0;
+    if (appPayments.length > 0) {
+      appTotalReceived = appPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    } else {
+      // Legacy fallback: only use student-wide payments if this is the student's sole application
+      const appCount = await Application.countDocuments({ student: studentId });
+      if (appCount <= 1) {
+        appTotalReceived = totalReceived;
+      }
+    }
+
+    const net =
+      app.feeStructure.netPayable !== undefined && app.feeStructure.netPayable !== null
+        ? Number(app.feeStructure.netPayable)
+        : 9000;
+    app.feeStructure.totalReceived = appTotalReceived;
+    app.feeStructure.balanceDue = Math.max(0, net - appTotalReceived);
     await app.save();
   }
 };
@@ -359,20 +378,10 @@ const createPayment = async (req, res, next) => {
     }
 
     // Auto-generate atomic receipt number if not provided
-    const receiptNo = req.body.receiptNo ? req.body.receiptNo.trim().toUpperCase() : await generateReceiptNo();
-
-    // Financial balance snapshot prior to payment (calculated ONLY for Fee Payment and Advance Payment)
-    const isFeeRelated = !paymentType || paymentType.trim() === 'Fee Payment' || paymentType.trim() === 'Advance Payment';
-    let previousBalance = 0;
-    let balanceAfter = 0;
-
-    if (isFeeRelated) {
-      const totalFee = Number(studentRecord.totalFee) || 0;
-      const currentPaid = Number(studentRecord.paidAmount) || 0;
-      const currentAdvance = Number(studentRecord.advanceAmount) || 0;
-      previousBalance = Math.max(0, totalFee - currentPaid - currentAdvance);
-      balanceAfter = Math.max(0, previousBalance - parsedAmount);
-    }
+    const receiptNo =
+      typeof req.body.receiptNo === 'string' && req.body.receiptNo.trim()
+        ? req.body.receiptNo.trim().toUpperCase()
+        : await generateReceiptNo();
 
     // Find linked application if provided or active for student
     let appDoc = null;
@@ -382,6 +391,25 @@ const createPayment = async (req, res, next) => {
       appDoc = await Application.findOne({ applicationId: req.body.applicationId });
     } else {
       appDoc = await Application.findOne({ student }).sort({ createdAt: -1 });
+    }
+
+    // Financial balance snapshot prior to payment (prefer linked Application ledger, fallback to Student)
+    const isFeeRelated = !paymentType || paymentType.trim() === 'Fee Payment' || paymentType.trim() === 'Advance Payment';
+    let previousBalance = 0;
+    let balanceAfter = 0;
+
+    if (isFeeRelated) {
+      if (appDoc?.feeStructure) {
+        const net = Number(appDoc.feeStructure.netPayable ?? 0);
+        const received = Number(appDoc.feeStructure.totalReceived ?? 0);
+        previousBalance = Math.max(0, net - received);
+      } else {
+        const totalFee = Number(studentRecord.totalFee) || 0;
+        const currentPaid = Number(studentRecord.paidAmount) || 0;
+        const currentAdvance = Number(studentRecord.advanceAmount) || 0;
+        previousBalance = Math.max(0, totalFee - currentPaid - currentAdvance);
+      }
+      balanceAfter = Math.max(0, previousBalance - parsedAmount);
     }
 
     const feeBreakdown = appDoc?.feeStructure ? {
@@ -479,6 +507,7 @@ const updatePayment = async (req, res, next) => {
     }
 
     const oldStudentId = payment.student;
+    const oldApplicationId = payment.application;
     const oldAmount = payment.amount;
 
     if (req.body.amount !== undefined) {
@@ -501,10 +530,16 @@ const updatePayment = async (req, res, next) => {
       .populate('recordedBy', 'name role')
       .populate('updatedBy', 'name role');
 
-    // Recalculate totals for both old and new student (if student changed)
-    await updateStudentPaymentTotals(oldStudentId);
-    if (updatedPayment.student && updatedPayment.student._id.toString() !== oldStudentId.toString()) {
-      await updateStudentPaymentTotals(updatedPayment.student._id);
+    // Recalculate totals for both old and new student/application
+    await updateStudentPaymentTotals(oldStudentId, oldApplicationId);
+    if (
+      (updatedPayment.student && updatedPayment.student._id.toString() !== oldStudentId.toString()) ||
+      String(updatedPayment.application || '') !== String(oldApplicationId || '')
+    ) {
+      await updateStudentPaymentTotals(
+        updatedPayment.student?._id || oldStudentId,
+        updatedPayment.application
+      );
     }
 
     // Log to AuditLog
@@ -540,17 +575,19 @@ const deletePayment = async (req, res, next) => {
     }
 
     const studentId = payment.student;
+    const applicationId = payment.application;
     const deletedDetails = {
       receiptNo: payment.receiptNo,
       amount: payment.amount,
       paymentMethod: payment.paymentMethod,
-      studentId
+      studentId,
+      applicationId
     };
 
     await Payment.findByIdAndDelete(req.params.id);
 
-    // Recalculate totals for student
-    await updateStudentPaymentTotals(studentId);
+    // Recalculate totals for student and linked application
+    await updateStudentPaymentTotals(studentId, applicationId);
 
     // Log to AuditLog
     await AuditLog.logAction({
