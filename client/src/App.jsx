@@ -99,7 +99,7 @@ function App() {
             <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
 
             {/* Users Route */}
-            <Route path="/users" element={<ProtectedRoute><UsersPage /></ProtectedRoute>} />
+            <Route path="/users" element={<ProtectedRoute allowedRoles={['Superadmin', 'Admin']}><UsersPage /></ProtectedRoute>} />
 
             {/* Fallback Catch-all */}
             <Route path="*" element={<Navigate to="/" replace />} />

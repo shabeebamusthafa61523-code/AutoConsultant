@@ -68,7 +68,9 @@ const Sidebar = () => {
         { label: 'Student Documents', path: '/student-documents', icon: FileCheck },
         { label: 'Reports', path: '/reports', icon: FileText },
         { label: 'Complaints', path: '/complaints', icon: AlertCircle },
-        { label: 'Users', path: '/users', icon: UserCheck }
+        ...(user?.role === 'Superadmin' || user?.role === 'Admin'
+          ? [{ label: 'Users', path: '/users', icon: UserCheck }]
+          : [])
       ]
     }
   ];
