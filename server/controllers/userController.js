@@ -19,7 +19,7 @@ const loginUser = async (req, res, next) => {
     }
 
     // Find user by username, email, or 10-digit mobile number
-    const normalizedInput = String(username).trim();
+    const normalizedInput = String(rawIdentifier).trim();
     const digitsOnly = normalizedInput.replace(/\D/g, '').slice(-10);
     const orClauses = [
       { username: normalizedInput.toLowerCase() },
