@@ -4,6 +4,7 @@ const Student = require('../models/Student');
 const Application = require('../models/Application');
 const Counter = require('../models/Counter');
 const AuditLog = require('../models/AuditLog');
+const notifyStudent = require('../utils/notifyStudent');
 
 // Helper to auto-generate atomic receipt numbers (BENZ-REC-0001, BENZ-REC-0002, ...)
 const generateReceiptNo = async () => {
@@ -21,7 +22,7 @@ const updateStudentPaymentTotals = async (studentId, applicationId = null) => {
   if (!studentId) return;
   const studentPayments = await Payment.find({
     student: studentId,
-    status: { $ne: 'Cancelled' }
+    status: { $nin: ['Cancelled', 'Pending'] }
   });
 
   let totalReceived = 0;
@@ -54,7 +55,7 @@ const updateStudentPaymentTotals = async (studentId, applicationId = null) => {
   if (app && app.feeStructure) {
     const appPayments = await Payment.find({
       application: app._id,
-      status: { $ne: 'Cancelled' }
+      status: { $nin: ['Cancelled', 'Pending'] }
     });
 
     let appTotalReceived = 0;
@@ -489,6 +490,15 @@ const createPayment = async (req, res, next) => {
       .populate('student', 'studentId fullName primaryMobile vehicleType applicationNo totalFee paidAmount advanceAmount')
       .populate('recordedBy', 'name role');
 
+    await notifyStudent({
+      studentId: student,
+      category: 'fee',
+      title: 'Fee Payment Recorded',
+      message: `₹${parsedAmount.toLocaleString('en-IN')} payment recorded via ${paymentMethod || 'Cash'} (Receipt: ${receiptNo}).`,
+      link: '/?tab=fee',
+      actorName: req.user?.name || 'Office Staff'
+    });
+
     res.status(201).json(populatedPayment);
   } catch (error) {
     next(error);
@@ -709,11 +719,70 @@ const exportPaymentsCSV = async (req, res, next) => {
   }
 };
 
+// @desc    Instructor reports a pending fee collection (does not affect balances until Admin marks Completed)
+// @route   POST /api/payments/instructor-collection
+const createInstructorCollection = async (req, res, next) => {
+  try {
+    const { student, application, amount, paymentMethod, paymentDate, notes } = req.body;
+    const numericAmount = Number(amount);
+
+    if (!student || !numericAmount || numericAmount <= 0) {
+      res.status(400);
+      throw new Error('Student and a positive collection amount are required');
+    }
+
+    const studentDoc = await Student.findById(student);
+    if (!studentDoc) {
+      res.status(404);
+      throw new Error('Student not found');
+    }
+
+    const prefix = 'PEND-';
+    const receiptNo = `${prefix}${Date.now().toString(36).toUpperCase()}`;
+
+    const payment = await Payment.create({
+      receiptNo,
+      student,
+      application: application || null,
+      amount: numericAmount,
+      paymentType: 'Instructor Collection',
+      paymentMethod: paymentMethod || 'Cash',
+      paymentDate: paymentDate ? new Date(paymentDate) : new Date(),
+      status: 'Pending',
+      notes: notes ? `[Instructor: ${req.user?.name || 'Instructor'}] ${notes}` : `[Instructor: ${req.user?.name || 'Instructor'}] Reported collection pending admin verification`,
+      createdBy: req.user?._id || null
+    });
+
+    await AuditLog.logAction({
+      user: req.user,
+      action: 'CREATE_PENDING_COLLECTION',
+      entity: 'Payment',
+      entityId: payment._id,
+      details: {
+        studentId: studentDoc.studentId,
+        studentName: studentDoc.fullName,
+        amount: numericAmount,
+        paymentMethod: payment.paymentMethod
+      },
+      req
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Collection recorded as Pending for admin verification',
+      payment
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getPayments,
   getPaymentStats,
   getPaymentById,
   createPayment,
+  createInstructorCollection,
   updatePayment,
   deletePayment,
   exportPaymentsCSV,

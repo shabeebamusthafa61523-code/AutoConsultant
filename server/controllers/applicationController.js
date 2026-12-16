@@ -6,6 +6,7 @@ const Class = require('../models/Class');
 const StudentDocument = require('../models/StudentDocument');
 const AuditLog = require('../models/AuditLog');
 const generateApplicationId = require('../utils/generateApplicationId');
+const notifyStudent = require('../utils/notifyStudent');
 
 // @desc    Create a new service/licence application for a student
 // @route   POST /api/applications
@@ -405,7 +406,8 @@ const updateApplication = async (req, res, next) => {
 const updateApplicationStage = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { stage, stageData } = req.body; // stage: 'll' | 'test' | 'licence' | 'lifecycle'
+    const { stage, stageData } = req.body || {}; // stage: 'll' | 'test' | 'licence' | 'lifecycle'
+    const payload = stageData || req.body || {};
 
     const app = await Application.findById(id);
     if (!app) {
@@ -414,43 +416,76 @@ const updateApplicationStage = async (req, res, next) => {
     }
 
     if (stage === 'll') {
-      app.learnerLicence = { ...app.learnerLicence.toObject(), ...stageData };
-      if (stageData.llStatus === 'Approved' || stageData.llStatus === 'Issued') {
+      app.learnerLicence = { ...app.learnerLicence.toObject(), ...payload };
+      if (payload.llStatus === 'Approved' || payload.llStatus === 'Issued') {
         app.lifecycleStatus = 'LL Approved';
-      } else if (stageData.llStatus === 'Processing' || stageData.llStatus === 'Applied') {
+      } else if (payload.llStatus === 'Processing' || payload.llStatus === 'Applied') {
         app.lifecycleStatus = 'LL Processing';
       }
     } else if (stage === 'test') {
-      app.drivingTest = { ...app.drivingTest.toObject(), ...stageData };
-      if (stageData.testResult === 'Passed') {
+      app.drivingTest = { ...app.drivingTest.toObject(), ...payload };
+      if (payload.testResult === 'Passed') {
         app.lifecycleStatus = 'Test Passed';
-      } else if (stageData.testResult === 'Failed') {
+      } else if (payload.testResult === 'Failed') {
         app.lifecycleStatus = 'Retest';
         app.drivingTest.retestCount = (app.drivingTest.retestCount || 0) + 1;
-      } else if (stageData.testResult === 'Scheduled' || stageData.drivingTestDate) {
+      } else if (payload.testResult === 'Scheduled' || payload.drivingTestDate) {
         app.lifecycleStatus = 'Test Scheduled';
       }
     } else if (stage === 'licence') {
-      app.licence = { ...app.licence.toObject(), ...stageData };
-      if (stageData.licenceStatus === 'Delivered') {
+      app.licence = { ...app.licence.toObject(), ...payload };
+      if (payload.licenceStatus === 'Delivered') {
         app.lifecycleStatus = 'Completed';
         if (!app.licence.completionDate) app.licence.completionDate = new Date();
-      } else if (stageData.licenceStatus === 'Under Processing' || stageData.licenceStatus === 'Printed') {
+      } else if (payload.licenceStatus === 'Under Processing' || payload.licenceStatus === 'Printed') {
         app.lifecycleStatus = 'Licence Processing';
       }
-    } else if (stage === 'lifecycle') {
-      if (stageData.lifecycleStatus) {
-        app.lifecycleStatus = stageData.lifecycleStatus;
+    } else if (stage === 'lifecycle' || payload.lifecycleStatus) {
+      if (payload.lifecycleStatus) {
+        app.lifecycleStatus = payload.lifecycleStatus;
       }
     }
 
-    // Auto-update next action if provided in stageData
-    if (stageData.nextAction) app.nextAction = stageData.nextAction;
-    if (stageData.nextActionDueDate) app.nextActionDueDate = new Date(stageData.nextActionDueDate);
-    if (stageData.nextActionPriority) app.nextActionPriority = stageData.nextActionPriority;
-    if (stageData.nextActionAssignedTo) app.nextActionAssignedTo = stageData.nextActionAssignedTo;
+    // Auto-update next action if provided in payload
+    if (payload.nextAction) app.nextAction = payload.nextAction;
+    if (payload.nextActionDueDate) app.nextActionDueDate = new Date(payload.nextActionDueDate);
+    if (payload.nextActionPriority) app.nextActionPriority = payload.nextActionPriority;
+    if (payload.nextActionAssignedTo) app.nextActionAssignedTo = payload.nextActionAssignedTo;
 
     const updated = await app.save();
+
+    // Sync stage updates back to the Student document so Student Portal & Student Detail stay aligned
+    if (app.student) {
+      const studentSet = {};
+      if (app.lifecycleStatus) studentSet.currentStatus = app.lifecycleStatus;
+      if (app.nextAction) studentSet.nextAction = app.nextAction;
+      if (app.nextActionDueDate) studentSet.followUpDate = app.nextActionDueDate;
+      if (stage === 'll' && app.learnerLicence) {
+        studentSet['learnerLicence.llNumber'] = app.learnerLicence.llNumber || '';
+        studentSet['learnerLicence.issueDate'] = app.learnerLicence.llIssueDate || app.learnerLicence.issueDate || null;
+        studentSet['learnerLicence.expiryDate'] = app.learnerLicence.llExpiryDate || app.learnerLicence.expiryDate || null;
+        if (app.learnerLicence.llTestDate) studentSet.llTestDate = app.learnerLicence.llTestDate;
+        if (app.learnerLicence.llStatus) {
+          studentSet['learnerLicence.status'] =
+            app.learnerLicence.llStatus === 'Approved' ? 'Issued' : app.learnerLicence.llStatus;
+        }
+      }
+      if (stage === 'test' && app.drivingTest) {
+        if (app.drivingTest.drivingTestDate) {
+          studentSet.testDate = app.drivingTest.drivingTestDate;
+          studentSet.finalTestDate = app.drivingTest.drivingTestDate;
+        }
+        if (app.drivingTest.testResult) studentSet.testStatus = app.drivingTest.testResult;
+      }
+      if (stage === 'licence' && app.licence) {
+        if (app.licence.dlNumber) studentSet['drivingLicence.dlNumber'] = app.licence.dlNumber;
+        if (app.licence.issueDate) studentSet['drivingLicence.issueDate'] = app.licence.issueDate;
+        if (app.licence.licenceStatus) studentSet['drivingLicence.status'] = app.licence.licenceStatus;
+      }
+      if (Object.keys(studentSet).length > 0) {
+        await Student.findByIdAndUpdate(app.student, { $set: studentSet });
+      }
+    }
 
     await AuditLog.logAction({
       user: req.user,
@@ -460,6 +495,24 @@ const updateApplicationStage = async (req, res, next) => {
       details: { stage, stageData },
       req
     });
+
+    if (app.student) {
+      const stageLabel = stage === 'll'
+        ? 'Learner Licence (LL) Updated'
+        : stage === 'test'
+          ? 'Driving Test Details Updated'
+          : stage === 'licence'
+            ? 'Driving Licence (DL) Updated'
+            : 'Application Status Updated';
+      await notifyStudent({
+        studentId: app.student,
+        category: 'licence',
+        title: stageLabel,
+        message: `Current stage: ${updated.lifecycleStatus}. Check your Learn & LL tab for updated dates/details.`,
+        link: '/?tab=learn',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
 
     res.json({
       success: true,
@@ -496,6 +549,38 @@ const updateNextAction = async (req, res, next) => {
     if (nextActionStatus) app.nextActionStatus = nextActionStatus;
 
     const updated = await app.save();
+
+    // Sync stage updates back to the Student document so Student Portal & Student Detail stay aligned
+    if (app.student) {
+      const studentSet = {};
+      if (app.lifecycleStatus) studentSet.currentStatus = app.lifecycleStatus;
+      if (app.nextAction) studentSet.nextAction = app.nextAction;
+      if (app.nextActionDueDate) studentSet.followUpDate = app.nextActionDueDate;
+      if (stage === 'll' && app.learnerLicence) {
+        studentSet['learnerLicence.llNumber'] = app.learnerLicence.llNumber || '';
+        studentSet['learnerLicence.issueDate'] = app.learnerLicence.issueDate || null;
+        studentSet['learnerLicence.expiryDate'] = app.learnerLicence.expiryDate || null;
+        if (app.learnerLicence.llStatus) {
+          studentSet['learnerLicence.status'] =
+            app.learnerLicence.llStatus === 'Approved' ? 'Issued' : app.learnerLicence.llStatus;
+        }
+      }
+      if (stage === 'test' && app.drivingTest) {
+        if (app.drivingTest.drivingTestDate) {
+          studentSet.testDate = app.drivingTest.drivingTestDate;
+          studentSet.finalTestDate = app.drivingTest.drivingTestDate;
+        }
+        if (app.drivingTest.testResult) studentSet.testStatus = app.drivingTest.testResult;
+      }
+      if (stage === 'licence' && app.licence) {
+        if (app.licence.dlNumber) studentSet['drivingLicence.dlNumber'] = app.licence.dlNumber;
+        if (app.licence.issueDate) studentSet['drivingLicence.issueDate'] = app.licence.issueDate;
+        if (app.licence.licenceStatus) studentSet['drivingLicence.status'] = app.licence.licenceStatus;
+      }
+      if (Object.keys(studentSet).length > 0) {
+        await Student.findByIdAndUpdate(app.student, { $set: studentSet });
+      }
+    }
 
     await AuditLog.logAction({
       user: req.user,

@@ -250,12 +250,36 @@ const studentSchema = new mongoose.Schema(
         'Completed',
         'Retest',
         'Pending',
+        'Not verified',
         'Inactive',
         'Dropped'
       ],
       default: 'Active',
       index: true
     },
+    courseCompleted: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    workflowStageCode: { type: Number, default: null },
+    workflowVerification: { type: String, trim: true, default: '' },
+    workflowReason: { type: String, trim: true, default: '' },
+    workflowResult: { type: String, trim: true, default: '' },
+    workflowNextAction: { type: String, trim: true, default: '' },
+    workflowFeeReview: { type: Boolean, default: false },
+    flags: [{ type: String, trim: true }],
+    trainingEligible: { type: Boolean, default: false },
+    trainingSource: { type: String, trim: true, default: '' },
+    priorDemoStage: { type: String, trim: true, default: null },
+    reviewNoted: { type: String, trim: true, default: '' },
+    dlVerified: { type: Boolean, default: null },
+    dlExpiry: { type: Date },
+    directoryFee: { type: Number, default: null },
+    directoryPaid: { type: Number, default: null },
+    directoryAdvance: { type: Number, default: null },
+    directoryBalance: { type: Number, default: null },
+    reportedAdvance: { type: Number, default: null },
     nextAction: {
       type: String,
       trim: true

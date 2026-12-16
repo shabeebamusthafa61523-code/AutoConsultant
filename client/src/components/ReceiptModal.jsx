@@ -1,49 +1,98 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import html2canvas from 'html2canvas';
+import { jsPDF } from 'jspdf';
 import Modal from './Modal';
 import { Printer, ExternalLink, Download, MessageCircle } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+
+const numberToWordsINR = (num) => {
+  const n = Math.floor(Number(num) || 0);
+  if (n === 0) return 'Rupees Zero Only';
+  const ones = [
+    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
+    'Seventeen', 'Eighteen', 'Nineteen'
+  ];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seven' + 'ty', 'Eighty', 'Ninety'];
+  const twoDigits = (x) => (x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ' ' + ones[x % 10] : ''}`);
+  const threeDigits = (x) =>
+    x >= 100 ? `${ones[Math.floor(x / 100)]} Hundred${x % 100 ? ' ' + twoDigits(x % 100) : ''}` : twoDigits(x);
+
+  const crore = Math.floor(n / 10000000);
+  const lakh = Math.floor((n % 10000000) / 100000);
+  const thousand = Math.floor((n % 100000) / 1000);
+  const rest = n % 1000;
+
+  const parts = [];
+  if (crore) parts.push(`${twoDigits(crore)} Crore`);
+  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+  if (rest) parts.push(threeDigits(rest));
+
+  return `Rupees ${parts.join(' ').trim()} Only`;
+};
 
 const ReceiptModal = ({ isOpen, onClose, payment, student }) => {
   const receiptPrintRef = useRef(null);
+  const [downloading, setDownloading] = useState(false);
+  const { user } = useAuth();
+  const isStudent = user?.role === 'Student';
 
   if (!payment) return null;
 
   const stu = payment.student && typeof payment.student === 'object' ? payment.student : student || {};
-  const totalFee = Number(stu.totalFee) || 0;
   const paidAmount = Number(payment.amount) || 0;
-
-  const isFeePayment =
-    !payment.paymentType ||
-    payment.paymentType === 'Fee Payment' ||
-    payment.paymentType === 'Advance Payment';
-
-  const prevBal =
-    payment.previousBalance !== undefined
-      ? Number(payment.previousBalance)
-      : Math.max(0, totalFee - ((Number(stu.paidAmount) || 0) + (Number(stu.advanceAmount) || 0)) + paidAmount);
-
-  const remBal =
-    payment.balanceAfter !== undefined
-      ? Number(payment.balanceAfter)
-      : Math.max(0, prevBal - paidAmount);
-
   const receiptNumber =
     payment.receiptNo || payment.paymentId || `REC-${String(payment._id || '0000').slice(-4).toUpperCase()}`;
+  const formattedDate = payment.paymentDate
+    ? new Date(payment.paymentDate).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      })
+    : '—';
 
   const handlePrintReceipt = () => {
     window.print();
   };
 
+  const handleDownloadPDF = async () => {
+    if (!receiptPrintRef.current || downloading) return;
+    try {
+      setDownloading(true);
+      const canvas = await html2canvas(receiptPrintRef.current, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff'
+      });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const margin = 12;
+      const imgWidth = pageWidth - margin * 2;
+      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+      pdf.addImage(imgData, 'PNG', margin, 14, imgWidth, imgHeight);
+      const safeName = (stu.fullName || 'Student').replace(/[^a-z0-9]/gi, '_');
+      pdf.save(`${receiptNumber}_${safeName}.pdf`);
+    } catch (err) {
+      console.error('Failed to generate PDF receipt:', err);
+      alert('Failed to download PDF. Please try Print Receipt.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Official Fee Payment Receipt" maxWidth="max-w-2xl">
       <div className="space-y-4">
-        {/* Printable Receipt Paper Container */}
+        {/* Standard Printable Official Receipt */}
         <div
           ref={receiptPrintRef}
-          className="bg-white text-slate-900 p-6 rounded-lg border border-slate-200 shadow-xs space-y-4 font-sans print:p-0 print:border-none print:shadow-none"
+          className="bg-white text-slate-900 p-6 rounded-lg border-2 border-slate-800 space-y-5 font-sans print:p-4 print:shadow-none"
         >
-          {/* Organization Header with Logo */}
-          <div className="border-b-2 border-slate-800 pb-3 flex items-center justify-between gap-4">
+          {/* Letterhead */}
+          <div className="border-b-2 border-slate-800 pb-4 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <img
                 src="/logo.png"
@@ -54,166 +103,110 @@ const ReceiptModal = ({ isOpen, onClose, payment, student }) => {
                 <h2 className="text-base font-black tracking-tight text-slate-900 uppercase">
                   RAZAIN-BENZ AUTO CONSULTANT
                 </h2>
-                <p className="text-[11px] text-slate-600 font-medium">
-                  Government Approved Motor Driving School & RTO Consultancy
+                <p className="text-[11px] text-slate-600 font-semibold">
+                  Government Approved Motor Driving School &amp; RTO Consultancy
                 </p>
                 <p className="text-[10px] text-slate-500">
-                  West Kodur, Malappuram, Kerala &bull; Phone: +91 62828 92320 / 62384 54540
+                  West Kodur, Malappuram, Kerala &bull; Ph: +91 62828 92320 / 62384 54540
                 </p>
               </div>
             </div>
-            <div className="text-right shrink-0">
-              <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded bg-slate-100 border border-slate-300 inline-block">
-                RECEIPT
+
+            <div className="text-right shrink-0 border border-slate-300 rounded px-3 py-1.5 bg-slate-50">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                Official Receipt
               </span>
-              <span className="font-mono text-sm font-black text-red-600 block mt-1">
+              <span className="font-mono text-sm font-black text-red-600 block">
                 {receiptNumber}
               </span>
+              <span className="text-[11px] font-mono text-slate-700 block">
+                Date: {formattedDate}
+              </span>
             </div>
           </div>
 
-          {/* Candidate & Transaction Meta Grid */}
-          <div className="grid grid-cols-2 gap-4 text-xs">
+          {/* Received From / Transaction Info */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-slate-50/70 p-3.5 rounded border border-slate-200">
             <div className="space-y-1">
-              <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                Candidate Details
+              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">
+                Received With Thanks From
               </span>
-              <p className="font-bold text-sm text-slate-900">{stu.fullName || 'Student'}</p>
-              <p className="font-mono text-slate-600">ID: {stu.studentId || '—'}</p>
-              {payment.applicationId && (
-                <p className="font-mono text-slate-600">App ID: {payment.applicationId}</p>
-              )}
+              <p className="font-bold text-sm text-slate-900">{stu.fullName || 'Candidate'}</p>
+              <p className="text-slate-600">
+                Student ID: <strong className="font-mono">{stu.studentId || '—'}</strong>
+                {payment.applicationId ? ` • App: ${payment.applicationId}` : ''}
+              </p>
               <p className="text-slate-600">Mobile: {stu.primaryMobile || '—'}</p>
               <p className="text-slate-600">
-                Course: {stu.coursePackage || stu.vehicleType || 'LMV Fresh Licence'}
+                Course: {stu.licenceServiceType || stu.coursePackage || stu.vehicleType || 'Driving Training'}
               </p>
             </div>
 
-            <div className="space-y-1 text-right">
-              <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                Transaction Details
+            <div className="space-y-1 sm:text-right">
+              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">
+                Payment Details
               </span>
-              <p className="font-semibold text-slate-700">
-                Date:{' '}
-                <strong className="font-mono">
-                  {payment.paymentDate ? new Date(payment.paymentDate).toLocaleDateString() : '—'}
-                </strong>
+              <p className="text-slate-700">
+                Mode: <strong className="font-bold">{payment.paymentMethod || 'Cash'}</strong>
               </p>
-              <p className="text-slate-600">
-                Payment Mode: <strong className="font-semibold">{payment.paymentMethod || 'Cash'}</strong>
-              </p>
-              {payment.receivedBy && (
-                <p className="text-slate-600">
-                  Received By: <strong className="font-semibold">{payment.receivedBy}</strong>
-                </p>
-              )}
-              <p className="text-slate-600">
-                Type: <strong className="font-semibold">{payment.paymentType || 'Fee Payment'}</strong>
+              <p className="text-slate-700">
+                Category: <strong>{payment.paymentType || 'Fee Payment'}</strong>
               </p>
               {payment.reference && (
-                <p className="font-mono text-[11px] text-slate-500">Ref: {payment.reference}</p>
+                <p className="font-mono text-[11px] text-slate-600">Ref: {payment.reference}</p>
               )}
+              <p className="text-slate-700">
+                Received By: <strong>{payment.receivedBy || 'Office Desk'}</strong>
+              </p>
             </div>
           </div>
 
-          {/* Financial Ledger Breakdown Table */}
-          <div className="border border-slate-200 rounded-md overflow-hidden text-xs">
+          {/* Standard Particulars Table */}
+          <div className="border border-slate-300 rounded overflow-hidden text-xs">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold uppercase text-[10px]">
-                  <th className="p-2.5">Description</th>
-                  <th className="p-2.5 text-right">Amount</th>
+                <tr className="bg-slate-800 text-white font-bold uppercase text-[10px]">
+                  <th className="p-2.5 w-14">Sl.</th>
+                  <th className="p-2.5">Particulars</th>
+                  <th className="p-2.5">Mode</th>
+                  <th className="p-2.5 text-right">Amount (₹)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {payment.feeBreakdown?.packageFee ? (
-                  <>
-                    <tr>
-                      <td className="p-2.5 text-slate-600">Package Fee</td>
-                      <td className="p-2.5 text-right font-mono font-semibold">₹ {payment.feeBreakdown.packageFee.toLocaleString('en-IN')}</td>
-                    </tr>
-                    {payment.feeBreakdown.rtoServiceFee > 0 && (
-                      <tr>
-                        <td className="p-2.5 text-slate-600">RTO / Service Fee</td>
-                        <td className="p-2.5 text-right font-mono font-semibold">₹ {payment.feeBreakdown.rtoServiceFee.toLocaleString('en-IN')}</td>
-                      </tr>
-                    )}
-                    {payment.feeBreakdown.retestFee > 0 && (
-                      <tr>
-                        <td className="p-2.5 text-slate-600">Retest Fee</td>
-                        <td className="p-2.5 text-right font-mono font-semibold">₹ {payment.feeBreakdown.retestFee.toLocaleString('en-IN')}</td>
-                      </tr>
-                    )}
-                    {payment.feeBreakdown.discount > 0 && (
-                      <tr>
-                        <td className="p-2.5 text-emerald-700 font-medium">Discount Deducted</td>
-                        <td className="p-2.5 text-right font-mono text-emerald-700 font-semibold">- ₹ {payment.feeBreakdown.discount.toLocaleString('en-IN')}</td>
-                      </tr>
-                    )}
-                    <tr className="bg-slate-50 font-bold">
-                      <td className="p-2.5 text-slate-800">Net Payable</td>
-                      <td className="p-2.5 text-right font-mono font-bold">₹ {payment.feeBreakdown.netPayable.toLocaleString('en-IN')}</td>
-                    </tr>
-                    <tr className="bg-emerald-50/60 font-bold text-slate-900">
-                      <td className="p-2.5 text-emerald-800">
-                        Amount Paid Now ({payment.paymentType || 'Receipt'})
-                      </td>
-                      <td className="p-2.5 text-right font-mono text-base text-emerald-700 font-black">
-                        ₹ {paidAmount.toLocaleString('en-IN')}
-                      </td>
-                    </tr>
-                    <tr className="bg-slate-50 font-bold">
-                      <td className="p-2.5 text-slate-800">Remaining Balance Due</td>
-                      <td
-                        className={`p-2.5 text-right font-mono text-sm font-black ${
-                          (payment.feeBreakdown.balanceDue || remBal) > 0 ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
-                      >
-                        ₹ {(payment.feeBreakdown.balanceDue !== undefined ? payment.feeBreakdown.balanceDue : remBal).toLocaleString('en-IN')}
-                      </td>
-                    </tr>
-                  </>
-                ) : isFeePayment ? (
-                  <>
-                    <tr>
-                      <td className="p-2.5 text-slate-600">Total Enrolled Course Fee</td>
-                      <td className="p-2.5 text-right font-mono font-semibold">₹ {totalFee.toLocaleString('en-IN')}</td>
-                    </tr>
-                    <tr>
-                      <td className="p-2.5 text-slate-600">Previous Outstanding Balance</td>
-                      <td className="p-2.5 text-right font-mono font-semibold">₹ {prevBal.toLocaleString('en-IN')}</td>
-                    </tr>
-                    <tr className="bg-emerald-50/60 font-bold text-slate-900">
-                      <td className="p-2.5 text-emerald-800">
-                        Amount Paid Now ({payment.paymentType || 'Fee Receipt'})
-                      </td>
-                      <td className="p-2.5 text-right font-mono text-base text-emerald-700 font-black">
-                        ₹ {paidAmount.toLocaleString('en-IN')}
-                      </td>
-                    </tr>
-                    <tr className="bg-slate-50 font-bold">
-                      <td className="p-2.5 text-slate-800">Remaining Balance Due</td>
-                      <td
-                        className={`p-2.5 text-right font-mono text-sm font-black ${
-                          remBal > 0 ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
-                      >
-                        ₹ {remBal.toLocaleString('en-IN')}
-                      </td>
-                    </tr>
-                  </>
-                ) : (
-                  <tr className="bg-emerald-50/60 font-bold text-slate-900">
-                    <td className="p-2.5 text-emerald-800">
-                      {payment.paymentType || 'Item Payment'} ({payment.paymentMethod || 'Cash'})
-                    </td>
-                    <td className="p-2.5 text-right font-mono text-base text-emerald-700 font-black">
-                      ₹ {paidAmount.toLocaleString('en-IN')}
-                    </td>
-                  </tr>
-                )}
+              <tbody>
+                <tr className="border-b border-slate-200">
+                  <td className="p-3 font-mono text-slate-600">01</td>
+                  <td className="p-3">
+                    <p className="font-bold text-slate-900">{payment.paymentType || 'Fee Payment'}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {stu.licenceServiceType || stu.coursePackage || stu.vehicleType || 'Driving School Training & Consultancy'}
+                    </p>
+                  </td>
+                  <td className="p-3 font-semibold text-slate-700">{payment.paymentMethod || 'Cash'}</td>
+                  <td className="p-3 text-right font-mono font-bold text-slate-900">
+                    ₹ {paidAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                </tr>
+                <tr className="bg-emerald-50/70">
+                  <td colSpan={3} className="p-3 font-extrabold text-slate-900 uppercase text-[11px]">
+                    Total Amount Paid
+                  </td>
+                  <td className="p-3 text-right font-mono text-base font-black text-emerald-700">
+                    ₹ {paidAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                </tr>
               </tbody>
             </table>
+          </div>
+
+          {/* Amount in Words */}
+          <div className="text-xs bg-slate-50 px-3.5 py-2.5 rounded border border-slate-200 flex flex-wrap justify-between gap-2">
+            <div>
+              <span className="font-bold text-slate-700">Amount in Words: </span>
+              <span className="font-semibold text-slate-900 italic">{numberToWordsINR(paidAmount)}</span>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px] uppercase">
+              Paid
+            </span>
           </div>
 
           {payment.notes && (
@@ -224,20 +217,21 @@ const ReceiptModal = ({ isOpen, onClose, payment, student }) => {
           )}
 
           {/* Footer Auth Sign */}
-          <div className="pt-4 flex justify-between items-end text-[10px] text-slate-400">
+          <div className="pt-6 flex justify-between items-end text-[10px] text-slate-500 border-t border-dashed border-slate-300">
             <div>
-              <p>Generated by BENZ Management System</p>
+              <p>Subject to realization of cheque / UPI transfer.</p>
               <p>This is a computer-generated official receipt.</p>
             </div>
-            <div className="text-right border-t border-slate-400 pt-1 w-36">
-              <p className="font-bold text-slate-700 text-xs">Authorized Signatory</p>
+            <div className="text-center border-t border-slate-700 pt-1 w-40">
+              <p className="font-bold text-slate-800 text-xs">Authorized Signatory</p>
+              <p className="text-[10px] text-slate-500">RAZAIN-BENZ Auto Consultant</p>
             </div>
           </div>
         </div>
 
         {/* Action Buttons */}
         <div className="flex justify-between items-center pt-2">
-          {stu._id ? (
+          {stu._id && !isStudent ? (
             <Link
               to={`/students/${stu._id}`}
               className="text-xs font-bold text-slate-600 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1"
@@ -260,7 +254,7 @@ const ReceiptModal = ({ isOpen, onClose, payment, student }) => {
             {stu.primaryMobile && (
               <a
                 href={`https://wa.me/${(stu.primaryMobile || '').replace(/\D/g, '').length === 10 ? '91' + (stu.primaryMobile || '').replace(/\D/g, '') : (stu.primaryMobile || '').replace(/\D/g, '')}?text=${encodeURIComponent(
-                  `Dear ${stu.fullName || 'Candidate'}, your payment of ₹${paidAmount} has been successfully recorded at BENZ Auto Consultant (Receipt No: ${receiptNumber}, Mode: ${payment.paymentMethod || 'Cash'}). Remaining Balance: ₹${remBal}. Thank you!`
+                  `Dear ${stu.fullName || 'Candidate'}, your payment of ₹${paidAmount} has been successfully recorded at BENZ Auto Consultant (Receipt No: ${receiptNumber}, Mode: ${payment.paymentMethod || 'Cash'}). Thank you!`
                 )}`}
                 target="_blank"
                 rel="noreferrer"
@@ -282,12 +276,13 @@ const ReceiptModal = ({ isOpen, onClose, payment, student }) => {
             </button>
             <button
               type="button"
-              onClick={handlePrintReceipt}
-              className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-md transition flex items-center gap-1.5 shadow-sm"
-              title="Export Receipt to PDF"
+              disabled={downloading}
+              onClick={handleDownloadPDF}
+              className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold rounded-md transition flex items-center gap-1.5 shadow-sm"
+              title="Download Receipt as PDF"
             >
               <Download size={15} />
-              <span>Download PDF</span>
+              <span>{downloading ? 'Saving PDF...' : 'Download PDF'}</span>
             </button>
           </div>
         </div>

@@ -13,12 +13,13 @@ const {
   getClassById,
   createClass,
   updateClass,
+  voidClass,
   deleteClass
 } = require('../controllers/classController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
-// All class and training operations require authentication
-router.use(protect);
+// All class and training operations require authentication and are restricted from Students
+router.use(protect, authorize('Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor'));
 
 // Dynamic statistics for Training & Classes dashboard cards
 router.get('/stats', getClassStats);
@@ -44,6 +45,9 @@ router.post('/schedules/:id/complete', completeSchedule);
 router.route('/')
   .get(getClasses)
   .post(createClass);
+
+// Soft-void class entry (preserves audit trail)
+router.patch('/:id/void', voidClass);
 
 // Single class record operations
 router.route('/:id')

@@ -1,6 +1,7 @@
 const StudentDocument = require('../models/StudentDocument');
 const Student = require('../models/Student');
 const AuditLog = require('../models/AuditLog');
+const notifyStudent = require('../utils/notifyStudent');
 const path = require('path');
 const fs = require('fs');
 
@@ -200,6 +201,17 @@ const verifyStudentDocument = async (req, res, next) => {
       .populate('student', 'studentId fullName documentReadiness')
       .populate('verifiedBy', 'name role');
 
+    if (doc.student) {
+      await notifyStudent({
+        studentId: doc.student,
+        category: 'document',
+        title: `Document ${doc.verificationStatus || 'Updated'}`,
+        message: `Your ${doc.documentType} document status is now ${doc.verificationStatus || 'Updated'}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+
     res.json(updated);
   } catch (error) {
     next(error);
@@ -245,6 +257,17 @@ const rejectStudentDocument = async (req, res, next) => {
       .populate('student', 'studentId fullName documentReadiness')
       .populate('verifiedBy', 'name role');
 
+    if (doc.student) {
+      await notifyStudent({
+        studentId: doc.student,
+        category: 'document',
+        title: `Document ${doc.verificationStatus || 'Updated'}`,
+        message: `Your ${doc.documentType} document status is now ${doc.verificationStatus || 'Updated'}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+
     res.json(updated);
   } catch (error) {
     next(error);
@@ -288,6 +311,17 @@ const updateStudentDocument = async (req, res, next) => {
     const updated = await StudentDocument.findById(doc._id)
       .populate('student', 'studentId fullName documentReadiness')
       .populate('verifiedBy', 'name role');
+
+    if (doc.student) {
+      await notifyStudent({
+        studentId: doc.student,
+        category: 'document',
+        title: `Document ${doc.verificationStatus || 'Updated'}`,
+        message: `Your ${doc.documentType} document status is now ${doc.verificationStatus || 'Updated'}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
 
     res.json(updated);
   } catch (error) {

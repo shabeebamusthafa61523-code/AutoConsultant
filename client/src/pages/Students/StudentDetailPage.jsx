@@ -11,6 +11,7 @@ import TransferStudentModal from '../../components/TransferStudentModal';
 import ReceiptModal from '../../components/ReceiptModal';
 import AddServiceModal from '../../components/AddServiceModal';
 import ClassSlipModal from '../../components/ClassSlipModal';
+import { useAuth } from '../../context/AuthContext';
 import {
   getStudentDetails,
   updateStudentStatus,
@@ -18,7 +19,11 @@ import {
   addStudentDocument,
   updateDocumentStatus,
   addStudentService,
-  getStudentClassSlip
+  getStudentClassSlip,
+  getStudentLogin,
+  provisionStudentLogin,
+  updateStudentLoginPassword,
+  toggleStudentCompleted
 } from '../../services/studentService';
 import { createClass } from '../../services/classService';
 import { createPayment } from '../../services/paymentService';
@@ -65,18 +70,30 @@ import {
   AlertTriangle,
   FolderPlus,
   Compass,
-  FileSpreadsheet
+  FileSpreadsheet,
+  KeyRound,
+  RefreshCw,
+  Power
 } from 'lucide-react';
 
 const StudentDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canManageLogin = ['Superadmin', 'Admin'].includes(user?.role);
 
   const [details, setDetails] = useState(null);
   const [batches, setBatches] = useState([]);
   const [instructors, setInstructors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  // Student Portal Login state
+  const [loginInfo, setLoginInfo] = useState(null);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginMsg, setLoginMsg] = useState('');
+  const [loginErr, setLoginErr] = useState('');
+  const [newPassword, setNewPassword] = useState('');
 
   // Active 360° Tab (7 R&D Architecture Tabs)
   const [activeTab, setActiveTab] = useState('overview');
@@ -198,9 +215,99 @@ const StudentDetailPage = () => {
     }
   };
 
+  const fetchLoginInfo = async () => {
+    if (!canManageLogin) return;
+    try {
+      const info = await getStudentLogin(id);
+      setLoginInfo(info);
+    } catch {
+      // Ignore if unauthorized
+    }
+  };
+
   useEffect(() => {
     fetchDetails();
+    fetchLoginInfo();
   }, [id]);
+
+  const handleProvisionLogin = async () => {
+    try {
+      setLoginLoading(true);
+      setLoginErr('');
+      setLoginMsg('');
+      const res = await provisionStudentLogin(id);
+      setLoginMsg(res.message || 'Student login created');
+      await fetchLoginInfo();
+    } catch (err) {
+      setLoginErr(err.message || 'Failed to enable student login');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleChangeStudentPassword = async (e) => {
+    e.preventDefault();
+    if (!newPassword.trim() || newPassword.trim().length < 4) {
+      setLoginErr('Password must be at least 4 characters');
+      return;
+    }
+    try {
+      setLoginLoading(true);
+      setLoginErr('');
+      setLoginMsg('');
+      const res = await updateStudentLoginPassword(id, { password: newPassword.trim() });
+      setNewPassword('');
+      setLoginMsg(res.message || 'Password updated');
+      await fetchLoginInfo();
+    } catch (err) {
+      setLoginErr(err.message || 'Failed to update password');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleResetStudentPassword = async () => {
+    try {
+      setLoginLoading(true);
+      setLoginErr('');
+      setLoginMsg('');
+      const res = await updateStudentLoginPassword(id, { resetToAuto: true });
+      setLoginMsg(res.message || 'Password reset to 12345');
+      await fetchLoginInfo();
+    } catch (err) {
+      setLoginErr(err.message || 'Failed to reset password');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleToggleCompleted = async () => {
+    try {
+      setLoginLoading(true);
+      await toggleStudentCompleted(id);
+      await Promise.all([fetchDetails(), fetchLoginInfo()]);
+    } catch (err) {
+      alert(err.message || 'Failed to toggle course completion');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleToggleStudentLoginStatus = async () => {
+    const nextStatus = loginInfo?.status === 'Active' ? 'Inactive' : 'Active';
+    try {
+      setLoginLoading(true);
+      setLoginErr('');
+      setLoginMsg('');
+      const res = await updateStudentLoginPassword(id, { status: nextStatus });
+      setLoginMsg(res.message || `Login ${nextStatus}`);
+      await fetchLoginInfo();
+    } catch (err) {
+      setLoginErr(err.message || 'Failed to update status');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
 
   const handleCreateClass = async (e) => {
     e.preventDefault();
@@ -282,12 +389,12 @@ const StudentDetailPage = () => {
   const handleOpenTestModal = (app) => {
     setSelectedAppForTest(app);
     setTestFormData({
-      llNumber: app?.learnerLicence?.llNumber || '',
-      llStatus: app?.learnerLicence?.status || 'Pending',
-      llTestDate: app?.learnerLicence?.llTestDate ? new Date(app.learnerLicence.llTestDate).toISOString().split('T')[0] : '',
-      llIssueDate: app?.learnerLicence?.issueDate ? new Date(app.learnerLicence.issueDate).toISOString().split('T')[0] : '',
-      llExpiryDate: app?.learnerLicence?.expiryDate ? new Date(app.learnerLicence.expiryDate).toISOString().split('T')[0] : '',
-      drivingTestDate: app?.drivingTest?.drivingTestDate ? new Date(app.drivingTest.drivingTestDate).toISOString().split('T')[0] : '',
+      llNumber: app?.learnerLicence?.llNumber || student?.learnerLicence?.llNumber || '',
+      llStatus: app?.learnerLicence?.llStatus || app?.learnerLicence?.status || student?.learnerLicence?.status || 'Pending',
+      llTestDate: (app?.learnerLicence?.llTestDate || student?.llTestDate) ? new Date(app?.learnerLicence?.llTestDate || student?.llTestDate).toISOString().split('T')[0] : '',
+      llIssueDate: (app?.learnerLicence?.llIssueDate || app?.learnerLicence?.issueDate || student?.learnerLicence?.issueDate) ? new Date(app?.learnerLicence?.llIssueDate || app?.learnerLicence?.issueDate || student?.learnerLicence?.issueDate).toISOString().split('T')[0] : '',
+      llExpiryDate: (app?.learnerLicence?.llExpiryDate || app?.learnerLicence?.expiryDate || student?.learnerLicence?.expiryDate) ? new Date(app?.learnerLicence?.llExpiryDate || app?.learnerLicence?.expiryDate || student?.learnerLicence?.expiryDate).toISOString().split('T')[0] : '',
+      drivingTestDate: (app?.drivingTest?.drivingTestDate || student?.finalTestDate || student?.testDate) ? new Date(app?.drivingTest?.drivingTestDate || student?.finalTestDate || student?.testDate).toISOString().split('T')[0] : '',
       drivingTestSlot: app?.drivingTest?.testSlot || 'Morning (09:00 AM)',
       drivingTestResult: app?.drivingTest?.testResult || 'Pending',
       retestDate: app?.drivingTest?.retestDate ? new Date(app.drivingTest.retestDate).toISOString().split('T')[0] : '',
@@ -533,6 +640,19 @@ const StudentDetailPage = () => {
             >
               <Printer size={15} />
               {classSlipLoading ? 'Generating...' : 'Print Class Slip'}
+            </button>
+            <button
+              onClick={handleToggleCompleted}
+              disabled={loginLoading}
+              className={`px-3 py-1.5 font-bold text-xs rounded-md transition flex items-center gap-1.5 border ${
+                student.courseCompleted || student.currentStatus === 'Completed'
+                  ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+              }`}
+              title="Toggle Course Completed (blocks login & allows reusing phone number)"
+            >
+              <CheckCircle2 size={15} />
+              <span>{student.courseCompleted || student.currentStatus === 'Completed' ? 'Completed: ON' : 'Mark Completed'}</span>
             </button>
             <button
               onClick={() => setAddServiceModalOpen(true)}
@@ -957,6 +1077,93 @@ const StudentDetailPage = () => {
                   </div>
                 </div>
               </div>
+
+              {canManageLogin && loginInfo && (
+                <div className="bg-white dark:bg-slate-800 p-5 rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-2">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                      <KeyRound size={14} className="text-red-600" />
+                      <span>Student Corner 360 Login</span>
+                    </h3>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      loginInfo.status === 'Active'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : loginInfo.status === 'Inactive'
+                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                    }`}>
+                      {loginInfo.status}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 dark:bg-slate-900/60 p-3 rounded border border-slate-200 dark:border-slate-700">
+                    <div>
+                      <span className="text-slate-400 block">Login Phone / ID:</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                        {loginInfo.username}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Password:</span>
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                        {loginInfo.hasCustomPassword ? 'Custom (set by Admin/Student)' : '12345 (Default)'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {loginErr && <p className="text-[11px] text-red-600">{loginErr}</p>}
+                  {loginMsg && <p className="text-[11px] text-emerald-600">{loginMsg}</p>}
+
+                  <div className="flex flex-wrap gap-2 items-center">
+                    {!loginInfo.hasLogin && (
+                      <button
+                        type="button"
+                        disabled={loginLoading}
+                        onClick={handleProvisionLogin}
+                        className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded text-xs font-bold"
+                      >
+                        Create Login Record
+                      </button>
+                    )}
+                    <form onSubmit={handleChangeStudentPassword} className="flex flex-1 min-w-[200px] gap-1.5">
+                      <input
+                        type="text"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Set custom password"
+                        className="flex-1 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 dark:bg-slate-900 rounded text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={loginLoading}
+                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded text-xs font-bold"
+                      >
+                        Save
+                      </button>
+                    </form>
+                    <button
+                      type="button"
+                      disabled={loginLoading}
+                      onClick={handleResetStudentPassword}
+                      className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-xs font-semibold flex items-center gap-1"
+                    >
+                      <RefreshCw size={12} />
+                      <span>Reset to 12345</span>
+                    </button>
+                    {loginInfo.hasLogin && (
+                      <button
+                        type="button"
+                        disabled={loginLoading}
+                        onClick={handleToggleStudentLoginStatus}
+                        className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-xs font-semibold flex items-center gap-1"
+                      >
+                        <Power size={12} />
+                        <span>{loginInfo.status === 'Active' ? 'Disable' : 'Activate'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1055,11 +1262,19 @@ const StudentDetailPage = () => {
                 </div>
                 <div>
                   <span className="text-slate-400 block font-medium">LL Test Date</span>
-                  <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{student.llTestDate ? new Date(student.llTestDate).toLocaleDateString() : '—'}</span>
+                  <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                    {(activeApp?.learnerLicence?.llTestDate || student.llTestDate)
+                      ? new Date(activeApp?.learnerLicence?.llTestDate || student.llTestDate).toLocaleDateString()
+                      : '—'}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block font-medium">Final Test Date</span>
-                  <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{student.finalTestDate || student.testDate ? new Date(student.finalTestDate || student.testDate).toLocaleDateString() : '—'}</span>
+                  <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                    {(activeApp?.drivingTest?.drivingTestDate || student.finalTestDate || student.testDate)
+                      ? new Date(activeApp?.drivingTest?.drivingTestDate || student.finalTestDate || student.testDate).toLocaleDateString()
+                      : '—'}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block font-medium">Next Action</span>
@@ -1589,19 +1804,25 @@ const StudentDetailPage = () => {
                   <div>
                     <span className="text-slate-400 block font-medium">LL Test Date</span>
                     <span className="font-semibold text-slate-700 dark:text-slate-300">
-                      {activeApp?.learnerLicence?.llTestDate ? new Date(activeApp.learnerLicence.llTestDate).toLocaleDateString() : '—'}
+                      {(activeApp?.learnerLicence?.llTestDate || student.llTestDate)
+                        ? new Date(activeApp?.learnerLicence?.llTestDate || student.llTestDate).toLocaleDateString()
+                        : '—'}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-400 block font-medium">LL Issue Date</span>
                     <span className="font-semibold text-slate-700 dark:text-slate-300">
-                      {activeApp?.learnerLicence?.issueDate ? new Date(activeApp.learnerLicence.issueDate).toLocaleDateString() : '—'}
+                      {(activeApp?.learnerLicence?.llIssueDate || activeApp?.learnerLicence?.issueDate || student.learnerLicence?.issueDate)
+                        ? new Date(activeApp?.learnerLicence?.llIssueDate || activeApp?.learnerLicence?.issueDate || student.learnerLicence?.issueDate).toLocaleDateString()
+                        : '—'}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-400 block font-medium">LL Expiry Date</span>
                     <span className="font-semibold text-slate-700 dark:text-slate-300">
-                      {activeApp?.learnerLicence?.expiryDate ? new Date(activeApp.learnerLicence.expiryDate).toLocaleDateString() : '—'}
+                      {(activeApp?.learnerLicence?.llExpiryDate || activeApp?.learnerLicence?.expiryDate || student.learnerLicence?.expiryDate)
+                        ? new Date(activeApp?.learnerLicence?.llExpiryDate || activeApp?.learnerLicence?.expiryDate || student.learnerLicence?.expiryDate).toLocaleDateString()
+                        : '—'}
                     </span>
                   </div>
                 </div>
@@ -1619,10 +1840,8 @@ const StudentDetailPage = () => {
                   <div>
                     <span className="text-slate-400 block font-medium">Scheduled Test Date</span>
                     <span className="font-bold text-purple-700 dark:text-purple-400 text-sm">
-                      {activeApp?.drivingTest?.drivingTestDate
-                        ? new Date(activeApp.drivingTest.drivingTestDate).toLocaleDateString()
-                        : student.testDate
-                        ? new Date(student.testDate).toLocaleDateString()
+                      {(activeApp?.drivingTest?.drivingTestDate || student.finalTestDate || student.testDate)
+                        ? new Date(activeApp?.drivingTest?.drivingTestDate || student.finalTestDate || student.testDate).toLocaleDateString()
                         : 'Not Scheduled'}
                     </span>
                   </div>

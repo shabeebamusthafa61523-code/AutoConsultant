@@ -78,6 +78,35 @@ const TRAINING_TYPES = [
   'Test Training'
 ];
 
+const to24hTime = (str, fallback = '07:00') => {
+  if (!str) return fallback;
+  const m = String(str).trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+  if (!m) return fallback;
+  let h = parseInt(m[1], 10);
+  const min = m[2];
+  const mer = (m[3] || '').toUpperCase();
+  if (mer === 'PM' && h < 12) h += 12;
+  if (mer === 'AM' && h === 12) h = 0;
+  return `${String(h).padStart(2, '0')}:${min}`;
+};
+
+const to12hTime = (time24) => {
+  if (!time24 || !time24.includes(':')) return '';
+  const [hStr, mStr] = time24.split(':');
+  let h = parseInt(hStr, 10);
+  const mer = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `${String(h).padStart(2, '0')}:${mStr} ${mer}`;
+};
+
+const parseTimeSlotRange = (slot) => {
+  const parts = String(slot || '').split(/\s*-\s*/);
+  return {
+    start: to24hTime(parts[0], '07:00'),
+    end: to24hTime(parts[1], '08:30')
+  };
+};
+
 const ClassListPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -680,6 +709,24 @@ const ClassListPage = () => {
       fetchSchedulesData();
     } catch (err) {
       alert(err.message || 'Failed to delete schedule.');
+    }
+  };
+
+  const handleApproveSchedule = async (id) => {
+    try {
+      await updateSchedule(id, { status: 'Approved' });
+      fetchSchedulesData();
+    } catch (err) {
+      alert(err.message || 'Failed to approve class request.');
+    }
+  };
+
+  const handleRejectSchedule = async (id) => {
+    try {
+      await updateSchedule(id, { status: 'Cancelled' });
+      fetchSchedulesData();
+    } catch (err) {
+      alert(err.message || 'Failed to reject class request.');
     }
   };
 
@@ -1581,6 +1628,8 @@ const ClassListPage = () => {
                   className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 max-w-[150px]"
                 >
                   <option value="">All Status</option>
+                  <option value="Requested">Requested (Pending)</option>
+                  <option value="Approved">Approved</option>
                   <option value="Planned">Planned</option>
                   <option value="In Progress">In Progress</option>
                   <option value="Completed">Completed</option>
@@ -1684,8 +1733,25 @@ const ClassListPage = () => {
                       </div>
 
                       {/* Action buttons */}
-                      <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                        {sch.status !== 'Completed' && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 self-end md:self-center">
+                        {sch.status === 'Requested' && (
+                          <>
+                            <button
+                              onClick={() => handleApproveSchedule(sch._id)}
+                              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-bold transition flex items-center gap-1 shadow-xs"
+                            >
+                              <CheckCircle2 size={14} />
+                              <span>Approve</span>
+                            </button>
+                            <button
+                              onClick={() => handleRejectSchedule(sch._id)}
+                              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800 rounded text-xs font-bold transition"
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                        {sch.status !== 'Completed' && sch.status !== 'Cancelled' && (
                           <button
                             onClick={() => handleOpenCompleteSchedule(sch)}
                             className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition flex items-center gap-1 shadow-xs"
@@ -2016,15 +2082,45 @@ const ClassListPage = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Time Slot
+                Time Slot (Start &amp; End) <span className="text-red-500">*</span>
               </label>
-              <input
-                type="text"
-                value={formData.timeSlot}
-                onChange={(e) => setFormData({ ...formData, timeSlot: e.target.value })}
-                placeholder="e.g. 07:00 AM - 08:30 AM"
-                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-md text-xs bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-mono"
-              />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-400 block mb-0.5">Start Time</span>
+                  <input
+                    type="time"
+                    required
+                    value={parseTimeSlotRange(formData.timeSlot).start}
+                    onChange={(e) => {
+                      const { end } = parseTimeSlotRange(formData.timeSlot);
+                      setFormData({
+                        ...formData,
+                        timeSlot: `${to12hTime(e.target.value)} - ${to12hTime(end)}`
+                      });
+                    }}
+                    className="w-full px-2.5 py-2 border border-slate-300 dark:border-slate-700 rounded-md text-xs bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-mono"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 block mb-0.5">End Time</span>
+                  <input
+                    type="time"
+                    required
+                    value={parseTimeSlotRange(formData.timeSlot).end}
+                    onChange={(e) => {
+                      const { start } = parseTimeSlotRange(formData.timeSlot);
+                      setFormData({
+                        ...formData,
+                        timeSlot: `${to12hTime(start)} - ${to12hTime(e.target.value)}`
+                      });
+                    }}
+                    className="w-full px-2.5 py-2 border border-slate-300 dark:border-slate-700 rounded-md text-xs bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-mono"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] text-slate-400 mt-1 font-mono">
+                Selected: {formData.timeSlot || '07:00 AM - 08:30 AM'}
+              </p>
             </div>
 
             <div>

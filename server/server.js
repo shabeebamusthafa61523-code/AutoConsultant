@@ -9,6 +9,7 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 const connectDB = require('./config/db');
 const { errorHandler } = require('./middleware/errorHandler');
 const { protect } = require('./middleware/authMiddleware');
+const activityNotifier = require('./middleware/activityNotifier');
 
 // Route imports
 const dashboardRoutes = require('./routes/dashboardRoutes');
@@ -27,6 +28,8 @@ const expenseRoutes = require('./routes/expenseRoutes');
 const applicationRoutes = require('./routes/applicationRoutes');
 const migrationRoutes = require('./routes/migrationRoutes');
 const reportRoutes = require('./routes/reportRoutes');
+const studentPortalRoutes = require('./routes/studentPortalRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 
 // Connect to MongoDB Atlas
 connectDB();
@@ -40,6 +43,7 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(activityNotifier);
 
 // Serve uploaded documents securely (authenticated users only)
 app.use('/uploads', protect, express.static(path.join(__dirname, 'uploads')));
@@ -66,6 +70,8 @@ app.use('/api/expenses', expenseRoutes);
 app.use('/api/applications', applicationRoutes);
 app.use('/api/migration', migrationRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/student-portal', studentPortalRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Centralized Error Handler
 app.use(errorHandler);

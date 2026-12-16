@@ -80,6 +80,17 @@ const classSchema = new mongoose.Schema(
       type: String,
       trim: true
     },
+    state: {
+      type: String,
+      enum: ['Completed', 'Imported', 'Voided'],
+      default: 'Completed',
+      index: true
+    },
+    voidReason: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     batch: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Batch',

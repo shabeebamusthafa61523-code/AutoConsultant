@@ -19,8 +19,10 @@ const {
 } = require('../controllers/batchController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
+router.use(protect, authorize('Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor'));
+
 // Batch statistics summary
-router.get('/stats', protect, getBatchStats);
+router.get('/stats', getBatchStats);
 
 router.route('/')
   .get(protect, getBatches)

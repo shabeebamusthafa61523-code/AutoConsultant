@@ -15,34 +15,45 @@ const {
   bulkImportStudents,
   checkDuplicate,
   getStudentClassSlip,
-  globalSearch
+  globalSearch,
+  getStudentLogin,
+  provisionStudentLogin,
+  updateStudentLoginPassword,
+  toggleStudentCompleted
 } = require('../controllers/studentController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
-router.get('/check-duplicate', protect, checkDuplicate);
-router.get('/global-search', protect, globalSearch);
+// Block Student role from staff/admin/instructor student management endpoints
+router.use(protect, authorize('Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor'));
+
+router.get('/check-duplicate', checkDuplicate);
+router.get('/global-search', globalSearch);
 
 router.route('/')
-  .get(protect, getStudents)
-  .post(protect, createStudent);
+  .get(getStudents)
+  .post(createStudent);
 
-router.post('/bulk-import', protect, bulkImportStudents);
+router.post('/bulk-import', bulkImportStudents);
 
-router.get('/:id/details', protect, getStudentDetails);
-router.get('/:id/class-slip', protect, getStudentClassSlip);
+router.get('/:id/details', getStudentDetails);
+router.get('/:id/class-slip', getStudentClassSlip);
+router.get('/:id/login', authorize('Superadmin', 'Admin'), getStudentLogin);
+router.post('/:id/login', authorize('Superadmin', 'Admin'), provisionStudentLogin);
+router.patch('/:id/login/password', authorize('Superadmin', 'Admin'), updateStudentLoginPassword);
 
 // Status, Batch Transfer & Add Service
-router.patch('/:id/status', protect, updateStudentStatus);
-router.post('/:id/batch-transfer', protect, transferStudentBatch);
-router.post('/:id/add-service', protect, addStudentService);
+router.patch('/:id/status', updateStudentStatus);
+router.patch('/:id/toggle-completed', authorize('Superadmin', 'Admin', 'Manager', 'Staff'), toggleStudentCompleted);
+router.post('/:id/batch-transfer', transferStudentBatch);
+router.post('/:id/add-service', addStudentService);
 
 // Document Management
-router.post('/:id/documents', protect, addStudentDocument);
-router.patch('/:id/documents/:docId', protect, updateDocumentStatus);
+router.post('/:id/documents', addStudentDocument);
+router.patch('/:id/documents/:docId', updateDocumentStatus);
 
 router.route('/:id')
-  .get(protect, getStudentById)
-  .put(protect, updateStudent)
-  .delete(protect, authorize('Superadmin', 'Admin'), deleteStudent);
+  .get(getStudentById)
+  .put(updateStudent)
+  .delete(authorize('Superadmin', 'Admin'), deleteStudent);
 
 module.exports = router;

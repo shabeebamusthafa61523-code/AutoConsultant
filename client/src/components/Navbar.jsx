@@ -1,7 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
 import { globalSearch } from '../services/studentService';
+import {
+  getNotifications,
+  markNotificationRead,
+  markAllNotificationsRead
+} from '../services/notificationService';
+import {
+  getStudentNotifications,
+  markStudentNotificationRead,
+  markAllStudentNotificationsRead
+} from '../services/studentPortalService';
 import {
   Sun,
   Moon,
@@ -12,18 +23,43 @@ import {
   ChevronRight,
   Phone,
   AlertCircle,
-  Loader2
+  Loader2,
+  Bell,
+  CheckCheck
 } from 'lucide-react';
+
+const STAFF_ROLES = ['Superadmin', 'Admin', 'Manager', 'Staff'];
+
+const formatTimeAgo = (iso) => {
+  if (!iso) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+};
 
 const Navbar = ({ title }) => {
   const { isDark, toggleTheme } = useTheme();
+  const { user } = useAuth();
   const navigate = useNavigate();
+
+  const isOfficeStaff = STAFF_ROLES.includes(user?.role);
+  const isStudentUser = user?.role === 'Student';
+  const showNotifications = isOfficeStaff || isStudentUser;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const searchContainerRef = useRef(null);
+
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef(null);
 
   // Debounced search query
   useEffect(() => {
@@ -49,16 +85,77 @@ const Navbar = ({ title }) => {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Close dropdown on outside click
+  // Poll notifications for office staff and students
+  useEffect(() => {
+    if (!showNotifications) return;
+    let active = true;
+    const loadNotifs = async () => {
+      try {
+        const res = isStudentUser
+          ? await getStudentNotifications({ limit: 30 })
+          : await getNotifications({ limit: 30 });
+        if (!active) return;
+        setNotifications(res.notifications || []);
+        setUnreadCount(res.unreadCount || 0);
+      } catch {
+        // Ignore background polling errors
+      }
+    };
+    loadNotifs();
+    const interval = setInterval(loadNotifs, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [showNotifications, isStudentUser]);
+
+  // Close dropdowns on outside click
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
         setDropdownOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(e.target)) {
+        setNotifOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  const handleNotificationClick = async (item) => {
+    try {
+      if (!item.isRead) {
+        if (isStudentUser) {
+          await markStudentNotificationRead(item._id);
+        } else {
+          await markNotificationRead(item._id);
+        }
+        setNotifications((prev) =>
+          prev.map((n) => (n._id === item._id ? { ...n, isRead: true } : n))
+        );
+        setUnreadCount((c) => Math.max(0, c - 1));
+      }
+    } catch {
+      // Ignore read error
+    }
+    setNotifOpen(false);
+    if (item.link) navigate(item.link);
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      if (isStudentUser) {
+        await markAllStudentNotificationsRead();
+      } else {
+        await markAllNotificationsRead();
+      }
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+    } catch {
+      // Ignore
+    }
+  };
 
   const handleSelectResult = (item) => {
     setDropdownOpen(false);
@@ -173,6 +270,99 @@ const Navbar = ({ title }) => {
       </div>
 
       <div className="flex items-center gap-3">
+        {/* Notification Bell (Office Staff & Students) */}
+        {showNotifications && (
+          <div ref={notifRef} className="relative">
+            <button
+              onClick={() => setNotifOpen((o) => !o)}
+              title={isStudentUser ? 'My Notifications' : 'Student & Instructor Notifications'}
+              className="relative p-2 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 transition border border-slate-200 dark:border-slate-600 shadow-xs cursor-pointer"
+            >
+              <Bell size={16} />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden z-50">
+                <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between bg-slate-50 dark:bg-slate-900/50">
+                  <div>
+                    <h3 className="text-xs font-extrabold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+                      {isStudentUser ? 'My Notifications' : 'Activity Notifications'}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isStudentUser
+                        ? 'Classes, fees, LL/Test updates & office notices'
+                        : 'Student & Instructor requests and actions'}
+                    </p>
+                  </div>
+                  {unreadCount > 0 && (
+                    <button
+                      onClick={handleMarkAllRead}
+                      className="text-[11px] font-bold text-red-600 hover:text-red-700 flex items-center gap-1 cursor-pointer"
+                    >
+                      <CheckCheck size={13} />
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700/70">
+                  {notifications.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-400">
+                      No notifications yet.
+                    </div>
+                  ) : (
+                    notifications.map((n) => (
+                      <button
+                        key={n._id}
+                        type="button"
+                        onClick={() => handleNotificationClick(n)}
+                        className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/40 transition flex items-start gap-2.5 ${
+                          !n.isRead ? 'bg-red-50/40 dark:bg-red-950/20' : ''
+                        }`}
+                      >
+                        <span
+                          className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                            !n.isRead ? 'bg-red-600' : 'bg-transparent'
+                          }`}
+                        />
+                        <div className="flex-1 min-w-0 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                n.actorRole === 'Instructor'
+                                  ? 'bg-purple-100 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300'
+                                  : isStudentUser
+                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                    : 'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                              }`}
+                            >
+                              {isStudentUser ? (n.category || 'update').toUpperCase() : n.actorRole}
+                            </span>
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              {formatTimeAgo(n.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                            {n.title}
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                            {n.message}
+                          </p>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Light / Dark Mode Toggle */}
         <button
           onClick={toggleTheme}

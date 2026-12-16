@@ -13,7 +13,7 @@ import AddServiceModal from '../../components/AddServiceModal';
 import Pagination from '../../components/Pagination';
 import Badge from '../../components/Badge';
 import BulkIntakeTab from './BulkIntakeTab';
-import { getStudents, deleteStudent, transferStudentBatch, addStudentService } from '../../services/studentService';
+import { getStudents, deleteStudent, transferStudentBatch, addStudentService, toggleStudentCompleted } from '../../services/studentService';
 import { getBatches } from '../../services/batchService';
 import {
   Plus,
@@ -29,7 +29,8 @@ import {
   FileSpreadsheet,
   Users,
   Download,
-  PlusCircle
+  PlusCircle,
+  CheckCircle2
 } from 'lucide-react';
 
 const StudentListPage = () => {
@@ -469,6 +470,30 @@ const StudentListPage = () => {
       className: 'text-right',
       cell: (row) => (
         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <button
+            onClick={async (e) => {
+              e.stopPropagation();
+              try {
+                await toggleStudentCompleted(row._id);
+                fetchStudentsData(pagination.page);
+              } catch (err) {
+                alert(err.message || 'Failed to update completed status');
+              }
+            }}
+            title={
+              row.courseCompleted || row.currentStatus === 'Completed'
+                ? 'Course Completed (Login Blocked & Number Reusable) — Click to reopen'
+                : 'Mark Course Completed (Blocks Login & Frees Mobile Number)'
+            }
+            className={`px-2 py-1 rounded text-[10px] font-bold border transition inline-flex items-center gap-1 ${
+              row.courseCompleted || row.currentStatus === 'Completed'
+                ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+            }`}
+          >
+            <CheckCircle2 size={12} />
+            <span>{row.courseCompleted || row.currentStatus === 'Completed' ? 'Completed' : 'Complete'}</span>
+          </button>
           <button
             onClick={(e) => {
               e.stopPropagation();

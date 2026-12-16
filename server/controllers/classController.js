@@ -7,6 +7,7 @@ const Schedule = require('../models/Schedule');
 const Attendance = require('../models/Attendance');
 const Application = require('../models/Application');
 const AuditLog = require('../models/AuditLog');
+const notifyStudent = require('../utils/notifyStudent');
 
 // Helper function to sync student training progress after any class creation, update, or deletion
 // Implements the BENZ AutoConsultant OS R&D formula:
@@ -20,7 +21,11 @@ const syncStudentTrainingProgress = async (studentId) => {
     const student = await Student.findById(studentId);
     if (!student) return;
 
-    const classes = await Class.find({ student: studentId, status: { $ne: 'Cancelled' } });
+    const classes = await Class.find({
+      student: studentId,
+      status: { $ne: 'Cancelled' },
+      state: { $ne: 'Voided' }
+    });
 
     let totalKm = 0;
     let totalHPractices = 0;
@@ -59,7 +64,7 @@ const syncStudentTrainingProgress = async (studentId) => {
     const totalDerivedClasses = calcRoadClasses + calcHClasses + bikeClassesCount;
 
     const equivalentClasses = (totalKm / 5) + (totalHPractices / 3) + bikeClassesCount;
-    const requiredClasses = student.trainingProgress?.requiredClasses || 20;
+    const requiredClasses = student.trainingProgress?.requiredClasses || 25;
     const pendingClasses = Math.max(0, requiredClasses - totalDerivedClasses);
     const completionPercentage = Math.min(100, Math.round((equivalentClasses / requiredClasses) * 100));
 
@@ -133,6 +138,9 @@ const getClasses = async (req, res, next) => {
     } = req.query;
 
     const query = {};
+    if (req.query.includeVoided !== 'true') {
+      query.state = { $ne: 'Voided' };
+    }
 
     // 1. Text / Keyword search on Student Name, ID, Mobile, or Batch Name
     if (search && search.trim()) {
@@ -468,6 +476,9 @@ const getProgressTracker = async (req, res, next) => {
   try {
     const { search, batch, status, page = 1, limit = 20 } = req.query;
     const query = {};
+    if (req.query.includeVoided !== 'true') {
+      query.state = { $ne: 'Voided' };
+    }
 
     if (search && search.trim()) {
       const s = search.trim();
@@ -561,6 +572,9 @@ const getSchedules = async (req, res, next) => {
   try {
     const { batch, date, status } = req.query;
     const query = {};
+    if (req.query.includeVoided !== 'true') {
+      query.state = { $ne: 'Voided' };
+    }
 
     if (batch) query.batch = batch;
     if (status) query.status = status;
@@ -619,6 +633,17 @@ const createSchedule = async (req, res, next) => {
       .populate('batch', 'name batchNumber session')
       .populate('students', 'studentId fullName primaryMobile');
 
+    for (const st of populated.students || []) {
+      await notifyStudent({
+        studentId: st._id,
+        category: 'class',
+        title: 'New Class Scheduled',
+        message: `${populated.classType || 'Road & H'} scheduled on ${new Date(populated.date).toLocaleDateString('en-IN')} (${populated.timeSlot}) with ${populated.instructor}.`,
+        link: '/?tab=classes',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+
     res.status(201).json(populated);
   } catch (error) {
     next(error);
@@ -640,6 +665,20 @@ const updateSchedule = async (req, res, next) => {
     if (!schedule) {
       res.status(404);
       throw new Error('Schedule session not found');
+    }
+
+    if (req.body.status === 'Approved' || req.body.status === 'Cancelled') {
+      const approved = req.body.status === 'Approved';
+      for (const st of schedule.students || []) {
+        await notifyStudent({
+          studentId: st._id,
+          category: 'class',
+          title: approved ? 'Class Request Approved' : 'Class Request Cancelled',
+          message: `Your ${schedule.classType || 'Road & H'} slot on ${new Date(schedule.date).toLocaleDateString('en-IN')} (${schedule.timeSlot}) was ${approved ? 'approved' : 'cancelled'}.`,
+          link: '/?tab=classes',
+          actorName: req.user?.name || 'Office Staff'
+        });
+      }
     }
 
     res.json(schedule);
@@ -716,6 +755,14 @@ const completeSchedule = async (req, res, next) => {
 
       // Sync student training progress
       await syncStudentTrainingProgress(studentId);
+      await notifyStudent({
+        studentId,
+        category: 'class',
+        title: 'Class Session Completed',
+        message: `Completed ${schedule.classType || 'Road & H'} on ${new Date(schedule.date).toLocaleDateString('en-IN')} (${schedule.timeSlot}) • ${Number(km) || 10} km.`,
+        link: '/?tab=classes',
+        actorName: req.user?.name || schedule.instructor || 'Instructor'
+      });
       createdClassRecords.push(cls);
     }
 
@@ -746,6 +793,9 @@ const exportClassesCSV = async (req, res, next) => {
     } = req.query;
 
     const query = {};
+    if (req.query.includeVoided !== 'true') {
+      query.state = { $ne: 'Voided' };
+    }
 
     if (search && search.trim()) {
       const s = search.trim();
@@ -937,9 +987,18 @@ const createClass = async (req, res, next) => {
       throw new Error('Training hours cannot be negative');
     }
 
-    let instructorName = req.body.instructor;
-    if (instructorRef) {
-      const ins = await Instructor.findById(instructorRef);
+    const resolvedDate = classDate ? new Date(classDate) : new Date();
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+    if (resolvedDate > endOfToday) {
+      res.status(400);
+      throw new Error('Future class dates are not allowed');
+    }
+
+    let resolvedInstructorRef = instructorRef || (req.user?.role === 'Instructor' ? req.user.instructorRef : null);
+    let instructorName = req.body.instructor || (req.user?.role === 'Instructor' ? req.user.name : '');
+    if (resolvedInstructorRef) {
+      const ins = await Instructor.findById(resolvedInstructorRef);
       if (ins) instructorName = ins.name;
     }
 
@@ -953,6 +1012,7 @@ const createClass = async (req, res, next) => {
       ...req.body,
       student,
       batch: batch || studentDoc.batch || null,
+      instructorRef: resolvedInstructorRef || null,
       km: kmNum,
       hours: hoursNum,
       bikeClassCount: bikeNum,
@@ -965,7 +1025,8 @@ const createClass = async (req, res, next) => {
       vehicleNo: vehicleNo || 'KL-01-AB-1234',
       trainingType: trainingType || 'Practical Driving',
       status: status || 'Completed',
-      classDate: classDate ? new Date(classDate) : new Date(),
+      state: req.body.state || 'Completed',
+      classDate: resolvedDate,
       createdBy: req.user?._id || null
     };
 
@@ -996,6 +1057,15 @@ const createClass = async (req, res, next) => {
       .populate('batch', 'name batchNumber session')
       .populate('instructorRef', 'instructorId name mobile')
       .populate('vehicleRef', 'vehicleId vehicleNumber brand model');
+
+    await notifyStudent({
+      studentId: classRecord.student,
+      category: 'class',
+      title: 'Driving Class Recorded',
+      message: `${classRecord.trainingType} on ${new Date(classRecord.classDate).toLocaleDateString('en-IN')}${classRecord.timeSlot ? ` (${classRecord.timeSlot})` : ''} • ${classRecord.km || 0} km.`,
+      link: '/?tab=classes',
+      actorName: req.user?.name || classRecord.instructor || 'Instructor'
+    });
 
     res.status(201).json(populatedClass);
   } catch (error) {
@@ -1082,6 +1152,48 @@ const updateClass = async (req, res, next) => {
   }
 };
 
+// @desc    Soft-void a class record (marks state='Voided', keeps audit trail, recalculates progress)
+// @route   PATCH /api/classes/:id/void
+const voidClass = async (req, res, next) => {
+  try {
+    const { reason } = req.body || {};
+    if (!reason || !String(reason).trim()) {
+      res.status(400);
+      throw new Error('A void reason is required');
+    }
+
+    const classRecord = await Class.findById(req.params.id);
+    if (!classRecord) {
+      res.status(404);
+      throw new Error('Class record not found');
+    }
+
+    classRecord.state = 'Voided';
+    classRecord.voidReason = String(reason).trim();
+    await classRecord.save();
+
+    await syncStudentTrainingProgress(classRecord.student);
+
+    await AuditLog.logAction({
+      user: req.user,
+      action: 'VOID_CLASS_RECORD',
+      entity: 'Class',
+      entityId: classRecord._id,
+      details: {
+        voidReason: classRecord.voidReason,
+        instructor: classRecord.instructor,
+        km: classRecord.km,
+        hPracticeCount: classRecord.hPracticeCount
+      },
+      req
+    });
+
+    res.json({ success: true, message: 'Class record voided', classRecord });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // @desc    Delete class record safely
 // @route   DELETE /api/classes/:id
 const deleteClass = async (req, res, next) => {
@@ -1133,5 +1245,6 @@ module.exports = {
   getClassById,
   createClass,
   updateClass,
+  voidClass,
   deleteClass
 };

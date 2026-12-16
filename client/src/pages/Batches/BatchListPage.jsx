@@ -10,7 +10,7 @@ import Modal from '../../components/Modal';
 import Badge from '../../components/Badge';
 import ConfirmDeleteModal from '../../components/ConfirmDeleteModal';
 import { getBatches, getBatchStats, createBatch, updateBatch, deleteBatch } from '../../services/batchService';
-import { getUsers } from '../../services/userService';
+import { getInstructors } from '../../services/instructorService';
 import {
   Plus,
   Eye,
@@ -80,18 +80,20 @@ const BatchListPage = () => {
       if (selectedStatus) params.status = selectedStatus;
       if (selectedSession) params.session = selectedSession;
 
-      const [data, statsRes, userRes] = await Promise.all([
+      const [data, statsRes, insRes] = await Promise.all([
         getBatches(params),
         getBatchStats(),
-        instructors.length > 0 ? Promise.resolve(instructors) : getUsers()
+        instructors.length > 0 ? Promise.resolve(instructors) : getInstructors({ limit: 100 })
       ]);
 
       setBatches(data || []);
       if (statsRes) setStats(statsRes);
 
-      if (instructors.length === 0 && Array.isArray(userRes)) {
-        const eligible = userRes.filter(u => u.role !== 'Superadmin');
-        setInstructors(eligible);
+      if (instructors.length === 0) {
+        const list = Array.isArray(insRes) ? insRes : insRes?.instructors || [];
+        if (list.length > 0) {
+          setInstructors(list);
+        }
       }
     } catch (err) {
       setError(err.message || 'Failed to load batches');
@@ -491,7 +493,7 @@ const BatchListPage = () => {
               >
                 <option value="">-- Choose Instructor --</option>
                 {instructors.map((u) => (
-                  <option key={u._id} value={u.name}>{u.name} ({u.role})</option>
+                  <option key={u._id} value={u.name}>{u.name} ({u.designation || u.instructorId || 'Instructor'})</option>
                 ))}
               </select>
             </div>

@@ -10,11 +10,14 @@ const {
   deleteInstructor,
   addCertification,
   addStaffDocument,
-  checkAvailability
+  checkAvailability,
+  getInstructorLogin,
+  provisionInstructorLogin,
+  updateInstructorLoginPassword
 } = require('../controllers/instructorController');
 
-// All instructor routes protected by auth
-router.use(protect);
+// All instructor routes protected by auth and restricted from Students
+router.use(protect, authorize('Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor'));
 
 router.route('/')
   .get(getInstructors)
@@ -28,6 +31,9 @@ router.route('/:id')
   .delete(authorize('Superadmin'), deleteInstructor);
 
 router.get('/:id/profile', getInstructorProfile);
+router.get('/:id/login', authorize('Superadmin', 'Admin'), getInstructorLogin);
+router.post('/:id/login', authorize('Superadmin', 'Admin'), provisionInstructorLogin);
+router.patch('/:id/login/password', authorize('Superadmin', 'Admin'), updateInstructorLoginPassword);
 router.post('/:id/certifications', authorize('Superadmin', 'Admin'), addCertification);
 router.post('/:id/documents', authorize('Superadmin', 'Admin'), addStaffDocument);
 

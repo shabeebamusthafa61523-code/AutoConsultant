@@ -7,8 +7,8 @@ const LoginPage = () => {
   const navigate = useNavigate();
   const { login } = useAuth();
 
-  const [username, setUsername] = useState('superadmin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState('benz_superadmin');
+  const [password, setPassword] = useState('Admin@123');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -55,7 +55,7 @@ const LoginPage = () => {
 
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Username or Email
+              Username, Email, or Mobile (Instructor / Student)
             </label>
             <div className="relative">
               <User className="absolute left-3 top-2.5 text-slate-400" size={18} />
@@ -64,7 +64,7 @@ const LoginPage = () => {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Enter username or admin@benz.com"
+                placeholder="Username, email, 10-digit mobile, or Student ID"
                 className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-md text-sm font-medium focus:ring-2 focus:ring-red-500 focus:border-red-500"
               />
             </div>
@@ -99,13 +99,13 @@ const LoginPage = () => {
           <div className="bg-slate-50 p-3 rounded-md border border-slate-200 text-[11px] text-slate-600 flex justify-between items-center">
             <div>
               <p className="font-bold text-slate-800">Seeded Superadmin Credentials:</p>
-              <p className="font-mono text-slate-600 mt-0.5">superadmin / admin123</p>
+              <p className="font-mono text-slate-600 mt-0.5">benz_superadmin / Admin@123</p>
             </div>
             <button
               type="button"
               onClick={() => {
-                setUsername('superadmin');
-                setPassword('admin123');
+                setUsername('benz_superadmin');
+                setPassword('Admin@123');
               }}
               className="text-xs font-bold text-red-600 hover:text-red-800 underline"
             >
