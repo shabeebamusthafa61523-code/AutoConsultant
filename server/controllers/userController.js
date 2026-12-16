@@ -10,9 +10,10 @@ const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // @route   POST /api/users/login
 const loginUser = async (req, res, next) => {
   try {
-    const { username, password } = req.body;
+    const rawIdentifier = req.body.username || req.body.email || req.body.identifier;
+    const { password } = req.body;
 
-    if (!username || !password) {
+    if (!rawIdentifier || !password) {
       res.status(400);
       throw new Error('Please enter username/email and password.');
     }
