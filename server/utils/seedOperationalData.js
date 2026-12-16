@@ -222,6 +222,9 @@ const vehiclesData = [
   }
 ];
 
+async function seedData() {
+  try {
+    await mongoose.connect(process.env.MONGODB_URI || process.env.MONGO_URI);
     // 4. Connect Batches with Instructor and Vehicle references
     const batches = await Batch.find();
     for (const b of batches) {

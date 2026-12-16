@@ -1636,6 +1636,16 @@ const addStudentService = async (req, res, next) => {
     }
 
     const populated = await Student.findById(student._id).populate('batch');
+
+    await notifyStudent({
+      studentId: student._id,
+      category: 'fee',
+      title: 'New Course / Service Added',
+      message: `Added "${cleanService}" (+₹${addedFee.toLocaleString('en-IN')}). Total fee is now ₹${newTotalFee.toLocaleString('en-IN')}.`,
+      link: '/?tab=fee',
+      actorName: req.user?.name || 'Office Staff'
+    });
+
     res.json({
       message: `Added service "${cleanService}" successfully!`,
       student: populated,
