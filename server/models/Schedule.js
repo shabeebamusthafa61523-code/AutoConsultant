@@ -59,7 +59,7 @@ const scheduleSchema = new mongoose.Schema(
     ],
     status: {
       type: String,
-      enum: ['Planned', 'Scheduled', 'Done', 'Completed', 'Cancelled', 'Rescheduled'],
+      enum: ['Requested', 'Approved', 'Planned', 'Scheduled', 'Done', 'Completed', 'Cancelled', 'Rescheduled'],
       default: 'Scheduled',
       index: true
     },

@@ -5,6 +5,7 @@ const {
   getPaymentStats,
   getPaymentById,
   createPayment,
+  createInstructorCollection,
   updatePayment,
   deletePayment,
   exportPaymentsCSV
@@ -13,6 +14,16 @@ const { protect, authorize } = require('../middleware/authMiddleware');
 
 // All payment routes require valid authentication
 router.use(protect);
+
+// Instructor-reported pending collection (must be registered before /:id)
+router.post(
+  '/instructor-collection',
+  authorize('Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor'),
+  createInstructorCollection
+);
+
+// All other payment endpoints are restricted from Instructors
+router.use(authorize('Superadmin', 'Admin', 'Manager', 'Staff'));
 
 // Dynamic statistics for summary cards
 router.get('/stats', getPaymentStats);

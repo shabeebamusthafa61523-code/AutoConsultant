@@ -28,8 +28,30 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['Superadmin', 'Admin', 'Manager', 'Staff'],
+      enum: ['Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor', 'Student'],
       default: 'Staff'
+    },
+    mobile: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true
+    },
+    instructorRef: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Instructor',
+      default: null,
+      index: true
+    },
+    studentRef: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Student',
+      default: null,
+      index: true
+    },
+    hasCustomPassword: {
+      type: Boolean,
+      default: false
     },
     status: {
       type: String,

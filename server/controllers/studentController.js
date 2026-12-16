@@ -1,6 +1,8 @@
 const Student = require('../models/Student');
+const User = require('../models/User');
 const Application = require('../models/Application');
 const Batch = require('../models/Batch');
+const Instructor = require('../models/Instructor');
 const Class = require('../models/Class');
 const Payment = require('../models/Payment');
 const Attendance = require('../models/Attendance');
@@ -9,6 +11,8 @@ const Counter = require('../models/Counter');
 const AuditLog = require('../models/AuditLog');
 const generateStudentId = require('../utils/generateStudentId');
 const generateApplicationId = require('../utils/generateApplicationId');
+const { findMobileConflict } = require('../utils/checkMobileUnique');
+const notifyStudent = require('../utils/notifyStudent');
 
 // Helper to sanitize Indian mobile numbers
 const cleanPhone = (val) => {
@@ -46,7 +50,11 @@ const checkDuplicateStudent = async ({ mobile, alternateMobile, fullName, exclud
 
   if (queryOr.length === 0) return null;
 
-  const matchQuery = { $or: queryOr };
+  const matchQuery = {
+    $or: queryOr,
+    currentStatus: { $nin: ['Dropped', 'Completed'] },
+    courseCompleted: { $ne: true }
+  };
   if (excludeId) matchQuery._id = { $ne: excludeId };
 
   return await Student.findOne(matchQuery).select('studentId fullName primaryMobile alternateMobile currentStatus');
@@ -119,14 +127,10 @@ const validateStudentInput = async (data, isUpdate = false, currentStudentId = n
       const cleaned = cleanPhone(data.primaryMobile);
       if (!/^[6-9]\d{9}$/.test(cleaned)) {
         errors.push('Primary mobile must be a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.');
-      } else if (!isUpdate && !data.confirmDuplicate) {
-        // Check for duplicate mobile number for active students
-        const existing = await Student.findOne({
-          primaryMobile: cleaned,
-          currentStatus: { $ne: 'Dropped' }
-        });
-        if (existing) {
-          errors.push(`A student with mobile number ${cleaned} is already registered (${existing.studentId} - ${existing.fullName}).`);
+      } else if (!data.confirmDuplicate) {
+        const conflict = await findMobileConflict(cleaned, { excludeStudentId: currentStudentId });
+        if (conflict) {
+          errors.push(conflict);
         }
       }
     }
@@ -190,6 +194,35 @@ const validateStudentInput = async (data, isUpdate = false, currentStudentId = n
   return errors;
 };
 
+// Helper to find Batch IDs assigned to a logged-in Instructor (lead or secondary)
+const getInstructorAssignedBatchIds = async (user) => {
+  if (!user) return [];
+  const orConditions = [];
+  const names = new Set();
+
+  if (user.name && user.name.trim()) {
+    names.add(user.name.trim());
+  }
+
+  if (user.instructorRef) {
+    orConditions.push({ instructorRef: user.instructorRef });
+    const insDoc = await Instructor.findById(user.instructorRef).select('name');
+    if (insDoc?.name?.trim()) {
+      names.add(insDoc.name.trim());
+    }
+  }
+
+  for (const n of names) {
+    const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    orConditions.push({ instructor: new RegExp(`^${escaped}$`, 'i') });
+    orConditions.push({ secondaryInstructor: new RegExp(escaped, 'i') });
+  }
+
+  if (orConditions.length === 0) return [];
+  const batches = await Batch.find({ $or: orConditions }).select('_id');
+  return batches.map((b) => b._id);
+};
+
 // @desc    Get all students with advanced search, filtering & pagination
 // @route   GET /api/students
 const getStudents = async (req, res, next) => {
@@ -211,10 +244,26 @@ const getStudents = async (req, res, next) => {
       sortBy = 'createdAt',
       sortOrder = 'desc',
       page = 1,
-      limit
+      limit,
+      all
     } = req.query;
 
     const query = {};
+
+    // Instructors only see students assigned to their batches
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      if (assignedBatchIds.length === 0) {
+        if (limit === 'all' || all === 'true') {
+          return res.json([]);
+        }
+        return res.json({
+          students: [],
+          pagination: { total: 0, page: 1, totalPages: 1, limit: parseInt(limit, 10) || 20 }
+        });
+      }
+      query.batch = { $in: assignedBatchIds };
+    }
 
     // Global multi-field search across all 26 fields
     if (search && search.trim()) {
@@ -251,7 +300,19 @@ const getStudents = async (req, res, next) => {
     }
 
     if (batch) {
-      if (batch === 'unassigned') {
+      if (req.user?.role === 'Instructor') {
+        const allowedSet = new Set((query.batch?.$in || []).map((id) => String(id)));
+        if (!allowedSet.has(String(batch))) {
+          if (limit === 'all' || all === 'true') {
+            return res.json([]);
+          }
+          return res.json({
+            students: [],
+            pagination: { total: 0, page: 1, totalPages: 1, limit: parseInt(limit, 10) || 20 }
+          });
+        }
+        query.batch = batch;
+      } else if (batch === 'unassigned') {
         query.batch = { $in: [null, undefined] };
       } else {
         query.batch = batch;
@@ -297,8 +358,8 @@ const getStudents = async (req, res, next) => {
       sort[sortBy] = order;
     }
 
-    // Support 'limit=all' for dropdowns or unpaginated callers
-    if (limit === 'all') {
+    // Support 'limit=all' or 'all=true' for dropdowns or unpaginated callers
+    if (limit === 'all' || all === 'true') {
       const allStudents = await Student.find(query)
         .populate('batch', 'name courseLicenceType session startTime endTime instructor')
         .sort(sort);
@@ -351,6 +412,15 @@ const getStudentById = async (req, res, next) => {
       throw new Error('Student not found');
     }
 
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
+    }
+
     res.json(student);
   } catch (error) {
     next(error);
@@ -369,6 +439,15 @@ const getStudentDetails = async (req, res, next) => {
     if (!student) {
       res.status(404);
       throw new Error('Student not found');
+    }
+
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
     }
 
     await ensureStudentApplication(student);
@@ -712,6 +791,15 @@ const updateStudent = async (req, res, next) => {
       throw new Error('Student not found');
     }
 
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
+    }
+
     // Never allow client to mutate studentId
     delete req.body.studentId;
 
@@ -760,6 +848,11 @@ const updateStudent = async (req, res, next) => {
     if (req.body.dob === '') req.body.dob = null;
     if (req.body.followUpDate === '') req.body.followUpDate = null;
     if (req.body.testDate === '') req.body.testDate = null;
+    if (req.body.llTestDate === '') req.body.llTestDate = null;
+    if (req.body.finalTestDate === '') req.body.finalTestDate = null;
+    if (req.body.finalTestDate !== undefined) {
+      req.body.testDate = req.body.finalTestDate;
+    }
     if (req.body.application !== undefined) req.body.application = req.body.application.trim();
 
     // Multi-service processing
@@ -809,6 +902,95 @@ const updateStudent = async (req, res, next) => {
       { new: true, runValidators: true }
     ).populate('batch');
 
+    // Sync linked Student User login if name, mobile, or status changed
+    const linkedUser = await User.findOne({ studentRef: updatedStudent._id });
+    if (linkedUser) {
+      linkedUser.name = updatedStudent.fullName || linkedUser.name;
+      const newCleanMob = cleanPhone(updatedStudent.primaryMobile);
+      if (newCleanMob && newCleanMob.length === 10) {
+        linkedUser.mobile = newCleanMob;
+        const usernameTaken = await User.findOne({ username: newCleanMob, _id: { $ne: linkedUser._id } });
+        if (!usernameTaken) {
+          linkedUser.username = newCleanMob;
+        }
+      }
+      if (updatedStudent.courseCompleted || updatedStudent.currentStatus === 'Completed' || updatedStudent.currentStatus === 'Dropped') {
+        linkedUser.status = 'Inactive';
+      }
+      await linkedUser.save();
+    }
+
+    // Sync totalFee, batch, and test dates to single Application if edited directly on Student
+    if (req.body.totalFee !== undefined || req.body.batch !== undefined || req.body.finalTestDate !== undefined || req.body.llTestDate !== undefined) {
+      const appCount = await Application.countDocuments({ student: updatedStudent._id });
+      if (appCount <= 1) {
+        const latestApp = await Application.findOne({ student: updatedStudent._id }).sort({ createdAt: -1 });
+        if (latestApp) {
+          if (req.body.batch !== undefined) {
+            latestApp.batch = updatedStudent.batch?._id || updatedStudent.batch || null;
+          }
+          if (req.body.finalTestDate !== undefined) {
+            latestApp.drivingTest = {
+              ...(latestApp.drivingTest?.toObject ? latestApp.drivingTest.toObject() : latestApp.drivingTest || {}),
+              drivingTestDate: updatedStudent.finalTestDate || null
+            };
+          }
+          if (req.body.llTestDate !== undefined) {
+            latestApp.learnerLicence = {
+              ...(latestApp.learnerLicence?.toObject ? latestApp.learnerLicence.toObject() : latestApp.learnerLicence || {}),
+              llTestDate: updatedStudent.llTestDate || null
+            };
+          }
+          if (req.body.totalFee !== undefined && latestApp.feeStructure) {
+            const newNet = Number(updatedStudent.totalFee) || 0;
+            const rec = Number(latestApp.feeStructure.totalReceived) || 0;
+            const extras =
+              (Number(latestApp.feeStructure.rtoServiceFee) || 0) +
+              (Number(latestApp.feeStructure.retestFee) || 0) +
+              (Number(latestApp.feeStructure.otherCharges) || 0) -
+              (Number(latestApp.feeStructure.discount) || 0);
+            latestApp.feeStructure.packageFee = Math.max(0, newNet - extras);
+            latestApp.feeStructure.netPayable = newNet;
+            latestApp.feeStructure.balanceDue = Math.max(0, newNet - rec);
+          }
+          await latestApp.save();
+        }
+      }
+    }
+
+    if (
+      req.body.currentStatus !== undefined ||
+      req.body.batch !== undefined ||
+      req.body.llTestDate !== undefined ||
+      req.body.finalTestDate !== undefined ||
+      req.body.totalFee !== undefined ||
+      req.body.nextAction !== undefined
+    ) {
+      const changes = [];
+      if (req.body.currentStatus !== undefined) changes.push(`Status: ${updatedStudent.currentStatus}`);
+      if (req.body.batch !== undefined) changes.push(`Batch: ${updatedStudent.batch?.name || 'Updated'}`);
+      if (req.body.llTestDate !== undefined && updatedStudent.llTestDate) {
+        changes.push(`LL Date: ${new Date(updatedStudent.llTestDate).toLocaleDateString('en-IN')}`);
+      }
+      if (req.body.finalTestDate !== undefined && updatedStudent.finalTestDate) {
+        changes.push(`Final Test Date: ${new Date(updatedStudent.finalTestDate).toLocaleDateString('en-IN')}`);
+      }
+      if (req.body.totalFee !== undefined) changes.push(`Course Fee: ₹${updatedStudent.totalFee}`);
+      if (req.body.nextAction !== undefined && updatedStudent.nextAction) {
+        changes.push(`Next Action: ${updatedStudent.nextAction}`);
+      }
+      if (changes.length > 0) {
+        await notifyStudent({
+          studentId: updatedStudent._id,
+          category: 'profile',
+          title: 'Profile & Training Details Updated',
+          message: changes.join(' • '),
+          link: '/?tab=home',
+          actorName: req.user?.name || 'Office Staff'
+        });
+      }
+    }
+
     res.json(updatedStudent);
   } catch (error) {
     next(error);
@@ -825,6 +1007,15 @@ const updateStudentStatus = async (req, res, next) => {
     if (!student) {
       res.status(404);
       throw new Error('Student not found');
+    }
+
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
     }
 
     const oldStatus = student.currentStatus;
@@ -855,6 +1046,15 @@ const transferStudentBatch = async (req, res, next) => {
     if (!student) {
       res.status(404);
       throw new Error('Student not found');
+    }
+
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
     }
 
     let targetBatch = null;
@@ -922,6 +1122,15 @@ const addStudentDocument = async (req, res, next) => {
       throw new Error('Student not found');
     }
 
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
+    }
+
     if (!docType) {
       res.status(400);
       throw new Error('Document Type is required.');
@@ -963,6 +1172,15 @@ const updateDocumentStatus = async (req, res, next) => {
       throw new Error('Student not found');
     }
 
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
+    }
+
     const doc = student.documents.id(req.params.docId);
     if (!doc) {
       res.status(404);
@@ -998,13 +1216,23 @@ const deleteStudent = async (req, res, next) => {
       throw new Error('Student not found');
     }
 
-    // Clean up linked applications, classes, payments, attendance, and documents
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
+    }
+
+    // Clean up linked applications, classes, payments, attendance, documents, and student login
     await Promise.all([
       Application.deleteMany({ student: student._id }),
       Class.deleteMany({ student: student._id }),
       Payment.deleteMany({ student: student._id }),
       Attendance.deleteMany({ student: student._id }),
-      StudentDocument.deleteMany({ student: student._id })
+      StudentDocument.deleteMany({ student: student._id }),
+      User.deleteMany({ studentRef: student._id })
     ]);
 
     await Student.findByIdAndDelete(req.params.id);
@@ -1352,6 +1580,15 @@ const addStudentService = async (req, res, next) => {
       throw new Error('Student not found');
     }
 
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
+    }
+
     if (!service || !service.trim()) {
       res.status(400);
       throw new Error('Service name is required.');
@@ -1385,6 +1622,18 @@ const addStudentService = async (req, res, next) => {
     });
 
     await student.save();
+
+    // Sync added service fee to latest Application if present
+    if (addedFee !== 0) {
+      const latestApp = await Application.findOne({ student: student._id }).sort({ createdAt: -1 });
+      if (latestApp && latestApp.feeStructure) {
+        latestApp.feeStructure.otherCharges = (Number(latestApp.feeStructure.otherCharges) || 0) + addedFee;
+        latestApp.feeStructure.netPayable = (Number(latestApp.feeStructure.netPayable) || oldTotalFee) + addedFee;
+        const rec = Number(latestApp.feeStructure.totalReceived) || 0;
+        latestApp.feeStructure.balanceDue = Math.max(0, latestApp.feeStructure.netPayable - rec);
+        await latestApp.save();
+      }
+    }
 
     const populated = await Student.findById(student._id).populate('batch');
     res.json({
@@ -1426,6 +1675,15 @@ const getStudentClassSlip = async (req, res, next) => {
     if (!student) {
       res.status(404);
       throw new Error('Student not found');
+    }
+
+    if (req.user?.role === 'Instructor') {
+      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
+      const stuBatchId = String(student.batch?._id || student.batch || '');
+      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+        res.status(403);
+        throw new Error('Not authorized to view a student outside your assigned batches');
+      }
     }
 
     const app = await Application.findOne({ student: student._id }).sort({ createdAt: -1 })
@@ -1589,6 +1847,237 @@ const globalSearch = async (req, res, next) => {
   }
 };
 
+// @desc    Get Student portal login status & default credentials
+// @route   GET /api/students/:id/login
+const getStudentLogin = async (req, res, next) => {
+  try {
+    const student = await Student.findById(req.params.id);
+    if (!student) {
+      res.status(404);
+      throw new Error('Student not found');
+    }
+
+    const cleanMob = cleanPhone(student.primaryMobile);
+    const defaultUsername = cleanMob.length === 10 ? cleanMob : student.studentId.toLowerCase();
+    const user = await User.findOne({ studentRef: student._id }).select('-password');
+
+    res.json({
+      hasLogin: Boolean(user),
+      userId: user?._id || null,
+      username: user?.username || defaultUsername,
+      studentId: student.studentId,
+      mobile: cleanMob || student.primaryMobile || '',
+      defaultPassword: '12345',
+      hasCustomPassword: user ? Boolean(user.hasCustomPassword) : false,
+      status: user ? user.status : 'Auto (12345 on first login)'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Provision or enable Student login account
+// @route   POST /api/students/:id/login
+const provisionStudentLogin = async (req, res, next) => {
+  try {
+    const student = await Student.findById(req.params.id);
+    if (!student) {
+      res.status(404);
+      throw new Error('Student not found');
+    }
+
+    const cleanMob = cleanPhone(student.primaryMobile);
+    let desiredUsername = cleanMob.length === 10 ? cleanMob : student.studentId.toLowerCase();
+
+    let user = await User.findOne({ studentRef: student._id });
+    if (user) {
+      return res.json({
+        message: 'Student login already provisioned',
+        username: user.username,
+        defaultPassword: '12345',
+        hasCustomPassword: Boolean(user.hasCustomPassword),
+        status: user.status
+      });
+    }
+
+    const taken = await User.findOne({ username: desiredUsername });
+    if (taken) {
+      desiredUsername = student.studentId.toLowerCase();
+    }
+
+    const customPassword = req.body?.password && String(req.body.password).trim();
+    const passwordToSet = customPassword || '12345';
+    const safeEmail =
+      student.email && student.email.includes('@') && !(await User.findOne({ email: student.email.toLowerCase() }))
+        ? student.email.toLowerCase()
+        : `${student.studentId.toLowerCase()}@student.benz.local`;
+
+    user = await User.create({
+      username: desiredUsername,
+      email: safeEmail,
+      password: passwordToSet,
+      name: student.fullName,
+      role: 'Student',
+      mobile: cleanMob,
+      studentRef: student._id,
+      hasCustomPassword: Boolean(customPassword),
+      status: 'Active'
+    });
+
+    res.status(201).json({
+      message: 'Student login created',
+      userId: user._id,
+      username: user.username,
+      defaultPassword: '12345',
+      hasCustomPassword: user.hasCustomPassword,
+      status: user.status
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Update or reset Student login password / status
+// @route   PATCH /api/students/:id/login/password
+const updateStudentLoginPassword = async (req, res, next) => {
+  try {
+    const student = await Student.findById(req.params.id);
+    if (!student) {
+      res.status(404);
+      throw new Error('Student not found');
+    }
+
+    let user = await User.findOne({ studentRef: student._id });
+    const { password, resetToAuto, status } = req.body || {};
+
+    if (!user) {
+      const cleanMob = cleanPhone(student.primaryMobile);
+      let desiredUsername = cleanMob.length === 10 ? cleanMob : student.studentId.toLowerCase();
+      if (await User.findOne({ username: desiredUsername })) {
+        desiredUsername = student.studentId.toLowerCase();
+      }
+      const safeEmail =
+        student.email && student.email.includes('@') && !(await User.findOne({ email: student.email.toLowerCase() }))
+          ? student.email.toLowerCase()
+          : `${student.studentId.toLowerCase()}@student.benz.local`;
+
+      user = await User.create({
+        username: desiredUsername,
+        email: safeEmail,
+        password: resetToAuto ? '12345' : (password && String(password).trim()) || '12345',
+        name: student.fullName,
+        role: 'Student',
+        mobile: cleanMob,
+        studentRef: student._id,
+        hasCustomPassword: Boolean(!resetToAuto && password && String(password).trim()),
+        status: status === 'Inactive' ? 'Inactive' : 'Active'
+      });
+    } else {
+      if (resetToAuto) {
+        user.password = '12345';
+        user.hasCustomPassword = false;
+      } else if (password && String(password).trim()) {
+        if (String(password).trim().length < 4) {
+          res.status(400);
+          throw new Error('Password must be at least 4 characters');
+        }
+        user.password = String(password).trim();
+        user.hasCustomPassword = true;
+      }
+
+      if (status && ['Active', 'Inactive'].includes(status)) {
+        user.status = status;
+      }
+
+      await user.save();
+    }
+
+    res.json({
+      message: resetToAuto ? 'Password reset to default (12345)' : 'Student login updated',
+      username: user.username,
+      defaultPassword: '12345',
+      hasCustomPassword: user.hasCustomPassword,
+      status: user.status
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Toggle courseCompleted status for a student (blocks login & frees phone for reuse)
+// @route   PATCH /api/students/:id/toggle-completed
+const toggleStudentCompleted = async (req, res, next) => {
+  try {
+    const student = await Student.findById(req.params.id);
+    if (!student) {
+      res.status(404);
+      throw new Error('Student not found');
+    }
+
+    const nextCompleted =
+      req.body?.completed !== undefined
+        ? Boolean(req.body.completed)
+        : !(student.courseCompleted || student.currentStatus === 'Completed');
+
+    student.courseCompleted = nextCompleted;
+    student.currentStatus = nextCompleted ? 'Completed' : 'Active';
+    await student.save();
+
+    const linkedUser = await User.findOne({ studentRef: student._id });
+    if (linkedUser) {
+      if (nextCompleted) {
+        linkedUser.status = 'Inactive';
+        linkedUser.mobile = '';
+        // Free the 10-digit phone username so another person can register with it
+        if (/^\d{10}$/.test(linkedUser.username)) {
+          let fallback = student.studentId.toLowerCase();
+          if (await User.findOne({ username: fallback, _id: { $ne: linkedUser._id } })) {
+            fallback = `${fallback}_${Date.now().toString(36)}`;
+          }
+          linkedUser.username = fallback;
+        }
+        await linkedUser.save();
+      } else {
+        const cleanMob = cleanPhone(student.primaryMobile);
+        const conflict = cleanMob ? await findMobileConflict(cleanMob, { excludeStudentId: student._id, excludeUserId: linkedUser._id }) : null;
+        if (!conflict) {
+          linkedUser.status = 'Active';
+          if (cleanMob.length === 10) {
+            linkedUser.mobile = cleanMob;
+            if (!(await User.findOne({ username: cleanMob, _id: { $ne: linkedUser._id } }))) {
+              linkedUser.username = cleanMob;
+            }
+          }
+          await linkedUser.save();
+        }
+      }
+    }
+
+    await AuditLog.logAction({
+      user: req.user,
+      action: 'STUDENT_COMPLETED_TOGGLED',
+      entity: 'Student',
+      entityId: student._id,
+      details: {
+        studentId: student.studentId,
+        courseCompleted: student.courseCompleted,
+        currentStatus: student.currentStatus
+      },
+      req
+    });
+
+    res.json({
+      success: true,
+      message: nextCompleted
+        ? 'Student marked as Completed. Login is blocked and mobile number can be reused.'
+        : 'Student marked as Active.',
+      student
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getStudents,
   getStudentById,
@@ -1604,5 +2093,9 @@ module.exports = {
   bulkImportStudents,
   checkDuplicate,
   getStudentClassSlip,
-  globalSearch
+  globalSearch,
+  getStudentLogin,
+  provisionStudentLogin,
+  updateStudentLoginPassword,
+  toggleStudentCompleted
 };

@@ -13,6 +13,7 @@ const {
 const { protect, authorize } = require('../middleware/authMiddleware');
 
 router.use(protect);
+router.use(authorize('Superadmin', 'Admin', 'Manager', 'Staff'));
 
 router.route('/')
   .get(getApplications)

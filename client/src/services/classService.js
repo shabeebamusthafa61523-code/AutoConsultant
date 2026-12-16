@@ -10,6 +10,8 @@ export const createClass = (data) => API.post('/classes', data);
 
 export const updateClass = (id, data) => API.put(`/classes/${id}`, data);
 
+export const voidClass = (id, reason) => API.patch(`/classes/${id}/void`, { reason });
+
 export const deleteClass = (id) => API.delete(`/classes/${id}`);
 
 // Training progress tracker (student-level summary with fee status)

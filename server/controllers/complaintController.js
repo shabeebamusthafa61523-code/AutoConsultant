@@ -5,6 +5,7 @@ const Vehicle = require('../models/Vehicle');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
 const generateComplaintId = require('../utils/generateComplaintId');
+const notifyStudent = require('../utils/notifyStudent');
 
 // ==========================================
 // 1. GET ALL COMPLAINTS (SEARCH & FILTERED)
@@ -439,6 +440,18 @@ const updateComplaint = async (req, res, next) => {
       req
     });
 
+    const stuTarget = updated.student || updated.relatedStudent;
+    if (stuTarget) {
+      await notifyStudent({
+        studentId: stuTarget,
+        category: 'support',
+        title: `Support Ticket ${updated.status}`,
+        message: `Ticket ${updated.complaintId} status updated to ${updated.status}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+
     res.json(updated);
   } catch (error) {
     next(error);
@@ -491,6 +504,18 @@ const assignComplaint = async (req, res, next) => {
       req
     });
 
+    const stuTarget = updated.student || updated.relatedStudent;
+    if (stuTarget) {
+      await notifyStudent({
+        studentId: stuTarget,
+        category: 'support',
+        title: `Support Ticket ${updated.status}`,
+        message: `Ticket ${updated.complaintId} status updated to ${updated.status}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+
     res.json(updated);
   } catch (error) {
     next(error);
@@ -531,6 +556,18 @@ const updateComplaintStatus = async (req, res, next) => {
       details: { complaintId: updated.complaintId, from: prevStatus, to: status },
       req
     });
+
+    const stuTarget = updated.student || updated.relatedStudent;
+    if (stuTarget) {
+      await notifyStudent({
+        studentId: stuTarget,
+        category: 'support',
+        title: `Support Ticket ${updated.status}`,
+        message: `Ticket ${updated.complaintId} status updated to ${updated.status}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
 
     res.json(updated);
   } catch (error) {
@@ -590,6 +627,18 @@ const escalateComplaint = async (req, res, next) => {
       req
     });
 
+    const stuTarget = updated.student || updated.relatedStudent;
+    if (stuTarget) {
+      await notifyStudent({
+        studentId: stuTarget,
+        category: 'support',
+        title: `Support Ticket ${updated.status}`,
+        message: `Ticket ${updated.complaintId} status updated to ${updated.status}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+
     res.json(updated);
   } catch (error) {
     next(error);
@@ -643,6 +692,18 @@ const resolveComplaint = async (req, res, next) => {
       req
     });
 
+    const stuTarget = updated.student || updated.relatedStudent;
+    if (stuTarget) {
+      await notifyStudent({
+        studentId: stuTarget,
+        category: 'support',
+        title: `Support Ticket ${updated.status}`,
+        message: `Ticket ${updated.complaintId} status updated to ${updated.status}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+
     res.json(updated);
   } catch (error) {
     next(error);
@@ -681,6 +742,18 @@ const closeComplaint = async (req, res, next) => {
       details: { complaintId: updated.complaintId },
       req
     });
+
+    const stuTarget = updated.student || updated.relatedStudent;
+    if (stuTarget) {
+      await notifyStudent({
+        studentId: stuTarget,
+        category: 'support',
+        title: `Support Ticket ${updated.status}`,
+        message: `Ticket ${updated.complaintId} status updated to ${updated.status}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
 
     res.json(updated);
   } catch (error) {
@@ -725,6 +798,18 @@ const reopenComplaint = async (req, res, next) => {
       details: { complaintId: updated.complaintId, reason },
       req
     });
+
+    const stuTarget = updated.student || updated.relatedStudent;
+    if (stuTarget) {
+      await notifyStudent({
+        studentId: stuTarget,
+        category: 'support',
+        title: `Support Ticket ${updated.status}`,
+        message: `Ticket ${updated.complaintId} status updated to ${updated.status}.`,
+        link: '/?tab=more',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
 
     res.json(updated);
   } catch (error) {

@@ -16,7 +16,7 @@ const {
   checkVehicleAvailability
 } = require('../controllers/vehicleController');
 
-router.use(protect);
+router.use(protect, authorize('Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor'));
 
 router.route('/')
   .get(getVehicles)

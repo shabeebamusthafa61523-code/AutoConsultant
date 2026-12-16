@@ -74,6 +74,17 @@ const applicationSchema = new mongoose.Schema(
       default: 'Registered',
       index: true
     },
+    workflowStageCode: { type: Number, default: null },
+    workflowStage: { type: String, trim: true, default: '' },
+    workflowVerification: { type: String, trim: true, default: '' },
+    workflowReason: { type: String, trim: true, default: '' },
+    workflowResult: { type: String, trim: true, default: '' },
+    workflowNextAction: { type: String, trim: true, default: '' },
+    workflowFeeReview: { type: Boolean, default: false },
+    flags: [{ type: String, trim: true }],
+    source: { type: String, trim: true, default: '' },
+    financeSource: { type: String, trim: true, default: '' },
+    openingPaid: { type: Number, default: 0 },
 
     // Batch & Resource Allocations
     batch: {

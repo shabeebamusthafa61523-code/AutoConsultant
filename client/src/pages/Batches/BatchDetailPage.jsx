@@ -26,7 +26,7 @@ import {
   deleteBatchSchedule,
   recordBatchAttendance
 } from '../../services/batchService';
-import { getUsers } from '../../services/userService';
+import { getInstructors } from '../../services/instructorService';
 
 import {
   ArrowLeft,
@@ -149,17 +149,15 @@ const BatchDetailPage = () => {
 
   const fetchAuxiliaryData = async () => {
     try {
-      const [batchesRes, usersRes] = await Promise.all([
+      const [batchesRes, insRes] = await Promise.all([
         getBatches({ limit: 'all' }),
-        getUsers()
+        getInstructors({ limit: 100 })
       ]);
       const list = Array.isArray(batchesRes) ? batchesRes : (batchesRes?.batches || []);
       setOtherBatches(list.filter(b => b._id !== id));
 
-      if (Array.isArray(usersRes)) {
-        const eligible = usersRes.filter(u => u.role !== 'Superadmin');
-        setInstructors(eligible);
-      }
+      const insList = Array.isArray(insRes) ? insRes : insRes?.instructors || [];
+      setInstructors(insList);
     } catch {
       // Non-critical, ignore
     }

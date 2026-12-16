@@ -8,10 +8,14 @@ import Badge from '../../components/Badge';
 import StatCard from '../../components/StatCard';
 import Modal from '../../components/Modal';
 import DataTable from '../../components/DataTable';
+import { useAuth } from '../../context/AuthContext';
 import {
   getInstructorProfile,
   addInstructorCertification,
-  addInstructorDocument
+  addInstructorDocument,
+  getInstructorLogin,
+  provisionInstructorLogin,
+  updateInstructorLoginPassword
 } from '../../services/instructorService';
 import {
   ArrowLeft,
@@ -27,17 +31,32 @@ import {
   Plus,
   ShieldCheck,
   Phone,
-  FileText
+  FileText,
+  KeyRound,
+  RefreshCw,
+  Power,
+  Copy,
+  Check
 } from 'lucide-react';
 
 const InstructorDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canManageLogin = ['Superadmin', 'Admin'].includes(user?.role);
 
   const [profileData, setProfileData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
+
+  // Instructor Portal Login state
+  const [loginInfo, setLoginInfo] = useState(null);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginMsg, setLoginMsg] = useState('');
+  const [loginErr, setLoginErr] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [copiedPwd, setCopiedPwd] = useState(false);
 
   // Certification Modal
   const [certModalOpen, setCertModalOpen] = useState(false);
@@ -75,9 +94,95 @@ const InstructorDetailPage = () => {
     }
   };
 
+  const fetchLoginInfo = async () => {
+    if (!canManageLogin) return;
+    try {
+      const info = await getInstructorLogin(id);
+      setLoginInfo(info);
+    } catch (err) {
+      // Ignore if unauthorized or missing
+    }
+  };
+
   useEffect(() => {
     fetchProfile();
+    fetchLoginInfo();
   }, [id]);
+
+  const handleProvisionLogin = async () => {
+    try {
+      setLoginLoading(true);
+      setLoginErr('');
+      setLoginMsg('');
+      const res = await provisionInstructorLogin(id);
+      setLoginMsg(res.message || 'Instructor login enabled');
+      await fetchLoginInfo();
+    } catch (err) {
+      setLoginErr(err.message || 'Failed to enable login');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    if (!newPassword.trim() || newPassword.trim().length < 4) {
+      setLoginErr('Password must be at least 4 characters');
+      return;
+    }
+    try {
+      setLoginLoading(true);
+      setLoginErr('');
+      setLoginMsg('');
+      const res = await updateInstructorLoginPassword(id, { password: newPassword.trim() });
+      setNewPassword('');
+      setLoginMsg(res.message || 'Password updated');
+      await fetchLoginInfo();
+    } catch (err) {
+      setLoginErr(err.message || 'Failed to update password');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleResetToAuto = async () => {
+    try {
+      setLoginLoading(true);
+      setLoginErr('');
+      setLoginMsg('');
+      const res = await updateInstructorLoginPassword(id, { resetToAuto: true });
+      setLoginMsg(res.message || 'Password reset to auto-generated default');
+      await fetchLoginInfo();
+    } catch (err) {
+      setLoginErr(err.message || 'Failed to reset password');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleToggleLoginStatus = async () => {
+    if (!loginInfo?.hasLogin) return;
+    const nextStatus = loginInfo.status === 'Active' ? 'Inactive' : 'Active';
+    try {
+      setLoginLoading(true);
+      setLoginErr('');
+      setLoginMsg('');
+      const res = await updateInstructorLoginPassword(id, { status: nextStatus });
+      setLoginMsg(res.message || `Login ${nextStatus}`);
+      await fetchLoginInfo();
+    } catch (err) {
+      setLoginErr(err.message || 'Failed to update login status');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleCopyPassword = (pwd) => {
+    if (!pwd) return;
+    navigator.clipboard?.writeText(pwd);
+    setCopiedPwd(true);
+    setTimeout(() => setCopiedPwd(false), 1800);
+  };
 
   const handleAddCert = async (e) => {
     e.preventDefault();
@@ -360,6 +465,128 @@ const InstructorDetailPage = () => {
                   <p className="text-slate-600 dark:text-slate-400 mt-1 italic">{instructor.notes || 'No notes added.'}</p>
                 </div>
               </div>
+
+              {canManageLogin && loginInfo && (
+                <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-700 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-slate-900 dark:text-slate-100 text-xs flex items-center gap-1.5">
+                      <KeyRound size={14} className="text-red-600" />
+                      <span>Instructor Portal Login</span>
+                    </h4>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        !loginInfo.hasLogin
+                          ? 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                          : loginInfo.status === 'Active'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                          : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                      }`}
+                    >
+                      {!loginInfo.hasLogin ? 'Not Provisioned' : loginInfo.status}
+                    </span>
+                  </div>
+
+                  <div className="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-md p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Login Phone:</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                        {loginInfo.username || 'Invalid mobile'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">
+                        {loginInfo.hasCustomPassword ? 'Password:' : 'Auto Password:'}
+                      </span>
+                      {loginInfo.hasCustomPassword ? (
+                        <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                          Custom (set by Admin)
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                            {loginInfo.defaultPassword || '—'}
+                          </span>
+                          {loginInfo.defaultPassword && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyPassword(loginInfo.defaultPassword)}
+                              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                              title="Copy default password"
+                            >
+                              {copiedPwd ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Rule: First 3 letters of name + last 3 digits of phone.
+                    </p>
+                  </div>
+
+                  {loginErr && (
+                    <div className="text-[11px] text-red-600 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                      {loginErr}
+                    </div>
+                  )}
+                  {loginMsg && (
+                    <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5">
+                      {loginMsg}
+                    </div>
+                  )}
+
+                  {!loginInfo.hasLogin ? (
+                    <button
+                      type="button"
+                      disabled={loginLoading}
+                      onClick={handleProvisionLogin}
+                      className="w-full py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded-md text-xs font-bold transition flex items-center justify-center gap-1.5"
+                    >
+                      <KeyRound size={13} />
+                      <span>{loginLoading ? 'Enabling...' : 'Enable Instructor Login'}</span>
+                    </button>
+                  ) : (
+                    <div className="space-y-2">
+                      <form onSubmit={handleChangePassword} className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="New custom password"
+                          className="flex-1 px-2.5 py-1.5 border border-slate-300 dark:border-slate-600 dark:bg-slate-900 rounded text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={loginLoading}
+                          className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white rounded text-xs font-bold transition"
+                        >
+                          Save
+                        </button>
+                      </form>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={loginLoading}
+                          onClick={handleResetToAuto}
+                          className="flex-1 py-1.5 px-2 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded text-[11px] font-semibold flex items-center justify-center gap-1"
+                        >
+                          <RefreshCw size={12} />
+                          <span>Reset to Auto</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loginLoading}
+                          onClick={handleToggleLoginStatus}
+                          className="flex-1 py-1.5 px-2 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded text-[11px] font-semibold flex items-center justify-center gap-1"
+                        >
+                          <Power size={12} />
+                          <span>{loginInfo.status === 'Active' ? 'Disable' : 'Activate'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Licences & Qualifications */}

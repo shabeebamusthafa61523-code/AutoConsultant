@@ -1,8 +1,10 @@
 const Instructor = require('../models/Instructor');
+const User = require('../models/User');
 const Batch = require('../models/Batch');
 const Class = require('../models/Class');
 const Vehicle = require('../models/Vehicle');
 const AuditLog = require('../models/AuditLog');
+const { findMobileConflict, normalizeMobile } = require('../utils/checkMobileUnique');
 
 // Generate Instructor ID
 const generateInstructorId = async () => {
@@ -179,6 +181,13 @@ const createInstructor = async (req, res, next) => {
       throw new Error('Instructor mobile is required');
     }
 
+    const cleanMob = normalizeMobile(mobile);
+    const conflict = await findMobileConflict(cleanMob);
+    if (conflict) {
+      res.status(400);
+      throw new Error(conflict);
+    }
+
     const finalId = instructorId && instructorId.trim() ? instructorId.trim() : await generateInstructorId();
 
     const existingId = await Instructor.findOne({ instructorId: finalId });
@@ -189,6 +198,7 @@ const createInstructor = async (req, res, next) => {
 
     const instructor = await Instructor.create({
       ...req.body,
+      mobile: cleanMob || mobile.trim(),
       instructorId: finalId
     });
 
@@ -215,6 +225,16 @@ const updateInstructor = async (req, res, next) => {
     if (!instructor) {
       res.status(404);
       throw new Error('Instructor not found');
+    }
+
+    if (req.body.mobile !== undefined) {
+      const cleanMob = normalizeMobile(req.body.mobile);
+      const conflict = await findMobileConflict(cleanMob, { excludeInstructorId: req.params.id });
+      if (conflict) {
+        res.status(400);
+        throw new Error(conflict);
+      }
+      if (cleanMob) req.body.mobile = cleanMob;
     }
 
     const oldStatus = instructor.status;
@@ -419,6 +439,200 @@ const checkAvailability = async (req, res, next) => {
   }
 };
 
+// Helper: Build phone-based username & auto-generated password (first 3 letters of name + last 3 digits of phone)
+const buildInstructorCredentials = (name, mobile) => {
+  const cleanPhone = String(mobile || '').replace(/\D/g, '').slice(-10);
+  const letters = String(name || '').replace(/[^a-zA-Z]/g, '').toLowerCase();
+  const first3 = (letters + 'xxx').slice(0, 3);
+  const last3 = cleanPhone.slice(-3).padStart(3, '0');
+  return {
+    cleanPhone,
+    defaultPassword: `${first3}${last3}`
+  };
+};
+
+// @desc    Get instructor portal login status & default credential formula
+// @route   GET /api/instructors/:id/login
+const getInstructorLogin = async (req, res, next) => {
+  try {
+    const instructor = await Instructor.findById(req.params.id);
+    if (!instructor) {
+      res.status(404);
+      throw new Error('Instructor not found');
+    }
+
+    const { cleanPhone, defaultPassword } = buildInstructorCredentials(instructor.name, instructor.mobile);
+    const user = await User.findOne({
+      $or: [
+        { instructorRef: instructor._id },
+        ...(cleanPhone ? [{ username: cleanPhone }, { mobile: cleanPhone }] : [])
+      ]
+    }).select('-password');
+
+    res.json({
+      hasLogin: Boolean(user),
+      userId: user?._id || null,
+      username: user?.username || cleanPhone,
+      mobile: cleanPhone,
+      defaultPassword,
+      hasCustomPassword: Boolean(user?.hasCustomPassword),
+      status: user?.status || 'Not Created'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Create / Enable instructor portal login (Phone + Auto/Custom Password)
+// @route   POST /api/instructors/:id/login
+const provisionInstructorLogin = async (req, res, next) => {
+  try {
+    const instructor = await Instructor.findById(req.params.id);
+    if (!instructor) {
+      res.status(404);
+      throw new Error('Instructor not found');
+    }
+
+    const { cleanPhone, defaultPassword } = buildInstructorCredentials(instructor.name, instructor.mobile);
+    if (!cleanPhone || cleanPhone.length < 10) {
+      res.status(400);
+      throw new Error('Instructor must have a valid 10-digit mobile number to enable login.');
+    }
+
+    const customPassword = typeof req.body.password === 'string' && req.body.password.trim() ? req.body.password.trim() : '';
+    const passwordToSet = customPassword || defaultPassword;
+
+    let user = await User.findOne({
+      $or: [
+        { instructorRef: instructor._id },
+        { username: cleanPhone },
+        { mobile: cleanPhone }
+      ]
+    });
+
+    if (user) {
+      user.name = instructor.name;
+      user.username = cleanPhone;
+      user.mobile = cleanPhone;
+      user.role = 'Instructor';
+      user.instructorRef = instructor._id;
+      user.status = 'Active';
+      user.password = passwordToSet;
+      user.hasCustomPassword = Boolean(customPassword);
+      await user.save();
+    } else {
+      user = await User.create({
+        name: instructor.name,
+        username: cleanPhone,
+        mobile: cleanPhone,
+        email: `${cleanPhone}@instructor.benz`,
+        password: passwordToSet,
+        role: 'Instructor',
+        instructorRef: instructor._id,
+        hasCustomPassword: Boolean(customPassword),
+        status: 'Active'
+      });
+    }
+
+    await AuditLog.logAction({
+      user: req.user,
+      action: 'PROVISION_INSTRUCTOR_LOGIN',
+      entity: 'Instructor',
+      entityId: instructor._id,
+      details: { username: cleanPhone, hasCustomPassword: Boolean(customPassword) },
+      req
+    });
+
+    res.status(201).json({
+      hasLogin: true,
+      userId: user._id,
+      username: user.username,
+      mobile: cleanPhone,
+      defaultPassword,
+      passwordSet: passwordToSet,
+      hasCustomPassword: user.hasCustomPassword,
+      status: user.status
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Update instructor login password or active status
+// @route   PATCH /api/instructors/:id/login/password
+const updateInstructorLoginPassword = async (req, res, next) => {
+  try {
+    const instructor = await Instructor.findById(req.params.id);
+    if (!instructor) {
+      res.status(404);
+      throw new Error('Instructor not found');
+    }
+
+    const { cleanPhone, defaultPassword } = buildInstructorCredentials(instructor.name, instructor.mobile);
+    const user = await User.findOne({
+      $or: [
+        { instructorRef: instructor._id },
+        ...(cleanPhone ? [{ username: cleanPhone }, { mobile: cleanPhone }] : [])
+      ]
+    });
+
+    if (!user) {
+      res.status(404);
+      throw new Error('Instructor login has not been created yet.');
+    }
+
+    const { password, resetToDefault, status } = req.body;
+    let passwordChangedTo = null;
+
+    if (resetToDefault) {
+      user.password = defaultPassword;
+      user.hasCustomPassword = false;
+      passwordChangedTo = defaultPassword;
+    } else if (typeof password === 'string' && password.trim()) {
+      if (password.trim().length < 4) {
+        res.status(400);
+        throw new Error('Password must be at least 4 characters.');
+      }
+      user.password = password.trim();
+      user.hasCustomPassword = true;
+      passwordChangedTo = password.trim();
+    }
+
+    if (status && ['Active', 'Inactive'].includes(status)) {
+      user.status = status;
+    }
+
+    await user.save();
+
+    await AuditLog.logAction({
+      user: req.user,
+      action: 'UPDATE_INSTRUCTOR_LOGIN',
+      entity: 'Instructor',
+      entityId: instructor._id,
+      details: {
+        username: user.username,
+        resetToDefault: Boolean(resetToDefault),
+        passwordUpdated: Boolean(passwordChangedTo),
+        status: user.status
+      },
+      req
+    });
+
+    res.json({
+      hasLogin: true,
+      userId: user._id,
+      username: user.username,
+      mobile: cleanPhone,
+      defaultPassword,
+      passwordSet: passwordChangedTo,
+      hasCustomPassword: user.hasCustomPassword,
+      status: user.status
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getInstructors,
   getInstructorById,
@@ -428,5 +642,8 @@ module.exports = {
   deleteInstructor,
   addCertification,
   addStaffDocument,
-  checkAvailability
+  checkAvailability,
+  getInstructorLogin,
+  provisionInstructorLogin,
+  updateInstructorLoginPassword
 };

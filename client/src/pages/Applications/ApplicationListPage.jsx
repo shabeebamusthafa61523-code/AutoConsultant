@@ -72,7 +72,10 @@ const ApplicationListPage = () => {
 
   const handleUpdateStatus = async (appId, newStatus) => {
     try {
-      await updateApplicationStage(appId, { lifecycleStatus: newStatus });
+      await updateApplicationStage(appId, {
+        stage: 'lifecycle',
+        stageData: { lifecycleStatus: newStatus }
+      });
       fetchApplications();
     } catch (err) {
       alert(err.message || 'Failed to update application status');

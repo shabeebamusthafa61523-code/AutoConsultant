@@ -1,6 +1,10 @@
 const User = require('../models/User');
+const Student = require('../models/Student');
 const generateToken = require('../utils/generateToken');
 const bcrypt = require('bcryptjs');
+const { findMobileConflict, normalizeMobile } = require('../utils/checkMobileUnique');
+
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // @desc    Auth user & get token
 // @route   POST /api/users/login
@@ -13,13 +17,120 @@ const loginUser = async (req, res, next) => {
       throw new Error('Please enter username/email and password.');
     }
 
-    // Find user by username or email
-    const user = await User.findOne({
-      $or: [
-        { username: username.toLowerCase() },
-        { email: username.toLowerCase() }
-      ]
-    });
+    // Find user by username, email, or 10-digit mobile number
+    const normalizedInput = String(username).trim();
+    const digitsOnly = normalizedInput.replace(/\D/g, '').slice(-10);
+    const orClauses = [
+      { username: normalizedInput.toLowerCase() },
+      { email: normalizedInput.toLowerCase() }
+    ];
+    if (digitsOnly.length === 10) {
+      orClauses.push({ username: digitsOnly }, { mobile: digitsOnly });
+    }
+
+    const matchedUsers = await User.find({ $or: orClauses });
+    let user = null;
+
+    // Prefer active accounts; ignore deactivated Student accounts if a new active account reused the phone
+    const activeUsers = matchedUsers.filter((u) => !(u.role === 'Student' && u.status === 'Inactive'));
+
+    if (activeUsers.length === 1) {
+      user = activeUsers[0];
+    } else if (activeUsers.length > 1) {
+      user =
+        activeUsers.find(
+          (u) =>
+            u.username === normalizedInput.toLowerCase() ||
+            u.email === normalizedInput.toLowerCase()
+        ) || null;
+      if (!user) {
+        res.status(401);
+        throw new Error('Multiple accounts share this mobile number. Please log in with your Student ID (e.g. AC-001).');
+      }
+    } else if (matchedUsers.length > 0 && activeUsers.length === 0) {
+      // Only inactive student account(s) exist; check if a new active student was registered with this phone
+      const newActiveStudent =
+        digitsOnly.length === 10
+          ? await Student.findOne({
+              primaryMobile: digitsOnly,
+              currentStatus: { $nin: ['Dropped', 'Completed'] },
+              courseCompleted: { $ne: true }
+            })
+          : null;
+
+      if (!newActiveStudent) {
+        res.status(401);
+        throw new Error('Your course is marked as Completed or inactive. Portal login is closed.');
+      }
+    }
+
+    // Auto-provision Student login on-demand when logging in with phone/Student ID + default password 12345
+    if (!user && password === '12345') {
+      const compactPhone = normalizedInput.replace(/[\s\-()]/g, '');
+      const studentOrClauses = [
+        { studentId: new RegExp(`^${escapeRegex(normalizedInput)}$`, 'i') }
+      ];
+      if (compactPhone.length >= 8) {
+        studentOrClauses.push({ primaryMobile: compactPhone });
+        studentOrClauses.push({ primaryMobile: normalizedInput });
+        studentOrClauses.push({ primaryMobile: new RegExp(`${escapeRegex(digitsOnly)}$`) });
+        studentOrClauses.push({ alternateMobile: compactPhone });
+      }
+      if (digitsOnly.length === 10) {
+        studentOrClauses.push({ primaryMobile: digitsOnly });
+        studentOrClauses.push({ alternateMobile: digitsOnly });
+      }
+
+      const matchedStudents = await Student.find({
+        $or: studentOrClauses,
+        currentStatus: { $nin: ['Dropped', 'Completed'] },
+        courseCompleted: { $ne: true }
+      });
+      if (matchedStudents.length > 1) {
+        res.status(401);
+        throw new Error('Multiple students share this mobile number. Please log in using your Student ID (e.g. AC-001).');
+      }
+      if (matchedStudents.length === 0) {
+        const completedStu = await Student.findOne({
+          $or: studentOrClauses
+        }).catch(() => null);
+        if (completedStu && (completedStu.courseCompleted || completedStu.currentStatus === 'Completed')) {
+          res.status(401);
+          throw new Error('Your course is marked as Completed. Portal login is closed.');
+        }
+      }
+      if (matchedStudents.length === 1) {
+        const stu = matchedStudents[0];
+
+        const existingByRef = await User.findOne({ studentRef: stu._id });
+        if (existingByRef) {
+          user = existingByRef;
+        } else {
+          const cleanMobile = String(stu.primaryMobile || '').replace(/\D/g, '').slice(-10);
+          let desiredUsername = cleanMobile.length === 10 ? cleanMobile : stu.studentId.toLowerCase();
+          const usernameTaken = await User.findOne({ username: desiredUsername });
+          if (usernameTaken) {
+            desiredUsername = stu.studentId.toLowerCase();
+          }
+          const safeEmail =
+            stu.email && stu.email.includes('@') && !(await User.findOne({ email: stu.email.toLowerCase() }))
+              ? stu.email.toLowerCase()
+              : `${stu.studentId.toLowerCase()}@student.benz.local`;
+
+          user = await User.create({
+            username: desiredUsername,
+            email: safeEmail,
+            password: '12345',
+            name: stu.fullName,
+            role: 'Student',
+            mobile: cleanMobile,
+            studentRef: stu._id,
+            hasCustomPassword: false,
+            status: 'Active'
+          });
+        }
+      }
+    }
 
     if (!user) {
       res.status(401);
@@ -31,6 +142,14 @@ const loginUser = async (req, res, next) => {
       throw new Error('This user account has been deactivated.');
     }
 
+    if (user.role === 'Student' && user.studentRef) {
+      const stuDoc = await Student.findById(user.studentRef).select('courseCompleted currentStatus');
+      if (stuDoc && (stuDoc.courseCompleted || stuDoc.currentStatus === 'Completed')) {
+        res.status(401);
+        throw new Error('Your course is marked as Completed. Portal login is closed.');
+      }
+    }
+
     const isMatch = await user.matchPassword(password);
 
     if (isMatch) {
@@ -39,7 +158,10 @@ const loginUser = async (req, res, next) => {
         name: user.name,
         username: user.username,
         email: user.email,
+        mobile: user.mobile || '',
         role: user.role,
+        instructorRef: user.instructorRef || null,
+        studentRef: user.studentRef || null,
         status: user.status,
         token: generateToken(user._id)
       });
@@ -83,7 +205,7 @@ const getUserProfile = async (req, res, next) => {
 // @route   POST /api/users
 const createUser = async (req, res, next) => {
   try {
-    const { username, email, password, name, role } = req.body;
+    const { username, email, password, name, role, mobile } = req.body;
 
     if (!username || !email || !password || !name) {
       res.status(400);
@@ -93,6 +215,13 @@ const createUser = async (req, res, next) => {
     if (role === 'Superadmin' && req.user?.role !== 'Superadmin') {
       res.status(403);
       throw new Error('Only a Superadmin can create a Superadmin account.');
+    }
+
+    const rawPhone = mobile || (/^\d{10}$/.test(String(username).trim()) ? username : '');
+    const conflict = await findMobileConflict(rawPhone);
+    if (conflict) {
+      res.status(400);
+      throw new Error(conflict);
     }
 
     const userExists = await User.findOne({
@@ -112,6 +241,7 @@ const createUser = async (req, res, next) => {
       email,
       password,
       name,
+      mobile: normalizeMobile(rawPhone),
       role: role || 'Staff'
     });
 
@@ -147,6 +277,18 @@ const updateUser = async (req, res, next) => {
     if (req.body.role === 'Superadmin' && req.user?.role !== 'Superadmin') {
       res.status(403);
       throw new Error('Only a Superadmin can assign the Superadmin role.');
+    }
+
+    if (req.body.mobile !== undefined || /^\d{10}$/.test(String(req.body.username || '').trim())) {
+      const rawPhone = req.body.mobile || req.body.username;
+      const conflict = await findMobileConflict(rawPhone, { excludeUserId: user._id });
+      if (conflict) {
+        res.status(400);
+        throw new Error(conflict);
+      }
+      if (req.body.mobile !== undefined) {
+        user.mobile = normalizeMobile(req.body.mobile);
+      }
     }
 
     user.name = req.body.name || user.name;

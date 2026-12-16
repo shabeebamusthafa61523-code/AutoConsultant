@@ -17,3 +17,9 @@ export const addInstructorCertification = (id, data) => API.post(`/instructors/$
 export const addInstructorDocument = (id, data) => API.post(`/instructors/${id}/documents`, data);
 
 export const checkInstructorAvailability = (data) => API.post('/instructors/check-availability', data);
+
+export const getInstructorLogin = (id) => API.get(`/instructors/${id}/login`);
+
+export const provisionInstructorLogin = (id, data = {}) => API.post(`/instructors/${id}/login`, data);
+
+export const updateInstructorLoginPassword = (id, data) => API.patch(`/instructors/${id}/login/password`, data);

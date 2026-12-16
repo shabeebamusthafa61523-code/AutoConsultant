@@ -1,8 +1,10 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import ProtectedRoute from './components/ProtectedRoute';
+import InstructorOSPage from './pages/InstructorOS/InstructorOSPage';
+import StudentPortalPage from './pages/StudentPortal/StudentPortalPage';
 
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
@@ -33,6 +35,20 @@ import DailyCollectionPage from './pages/DailyCollection/DailyCollectionPage';
 import RefundCreditDebitPage from './pages/Financials/RefundCreditDebitPage';
 import ReportsPage from './pages/Reports/ReportsPage';
 
+const STAFF_ROLES = ['Superadmin', 'Admin', 'Manager', 'Staff'];
+const TRAINING_ROLES = ['Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor'];
+
+const HomeRoute = () => {
+  const { user } = useAuth();
+  if (user?.role === 'Student') {
+    return <StudentPortalPage />;
+  }
+  if (user?.role === 'Instructor') {
+    return <InstructorOSPage />;
+  }
+  return <DashboardPage />;
+};
+
 function App() {
   return (
     <ThemeProvider>
@@ -43,60 +59,62 @@ function App() {
             <Route path="/login" element={<LoginPage />} />
 
             {/* Protected Application Routes */}
-            <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
+            <Route path="/" element={<ProtectedRoute><HomeRoute /></ProtectedRoute>} />
+            <Route path="/instructor-os" element={<ProtectedRoute allowedRoles={['Superadmin', 'Admin', 'Instructor']}><InstructorOSPage /></ProtectedRoute>} />
+            <Route path="/student-portal" element={<ProtectedRoute allowedRoles={['Student']}><StudentPortalPage /></ProtectedRoute>} />
 
             {/* Student & Workflow Routes */}
-            <Route path="/students" element={<ProtectedRoute><StudentListPage /></ProtectedRoute>} />
-            <Route path="/students/add" element={<ProtectedRoute><StudentFormPage /></ProtectedRoute>} />
-            <Route path="/students/:id" element={<ProtectedRoute><StudentDetailPage /></ProtectedRoute>} />
-            <Route path="/students/:id/edit" element={<ProtectedRoute><StudentFormPage /></ProtectedRoute>} />
-            <Route path="/applications" element={<ProtectedRoute><ApplicationListPage /></ProtectedRoute>} />
-            <Route path="/workflow" element={<ProtectedRoute><WorkflowControlPage /></ProtectedRoute>} />
-            <Route path="/calendar" element={<ProtectedRoute><CalendarFollowUpPage /></ProtectedRoute>} />
+            <Route path="/students" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><StudentListPage /></ProtectedRoute>} />
+            <Route path="/students/add" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><StudentFormPage /></ProtectedRoute>} />
+            <Route path="/students/:id" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><StudentDetailPage /></ProtectedRoute>} />
+            <Route path="/students/:id/edit" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><StudentFormPage /></ProtectedRoute>} />
+            <Route path="/applications" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ApplicationListPage /></ProtectedRoute>} />
+            <Route path="/workflow" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><WorkflowControlPage /></ProtectedRoute>} />
+            <Route path="/calendar" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><CalendarFollowUpPage /></ProtectedRoute>} />
 
             {/* Batch Routes */}
-            <Route path="/batches" element={<ProtectedRoute><BatchListPage /></ProtectedRoute>} />
-            <Route path="/batches/:id" element={<ProtectedRoute><BatchDetailPage /></ProtectedRoute>} />
+            <Route path="/batches" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><BatchListPage /></ProtectedRoute>} />
+            <Route path="/batches/:id" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><BatchDetailPage /></ProtectedRoute>} />
 
             {/* Class Routes */}
-            <Route path="/classes" element={<ProtectedRoute><ClassListPage /></ProtectedRoute>} />
+            <Route path="/classes" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><ClassListPage /></ProtectedRoute>} />
 
             {/* Instructor Routes */}
-            <Route path="/instructors" element={<ProtectedRoute><InstructorListPage /></ProtectedRoute>} />
-            <Route path="/instructors/:id" element={<ProtectedRoute><InstructorDetailPage /></ProtectedRoute>} />
+            <Route path="/instructors" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><InstructorListPage /></ProtectedRoute>} />
+            <Route path="/instructors/:id" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><InstructorDetailPage /></ProtectedRoute>} />
 
             {/* Vehicle Routes */}
-            <Route path="/vehicles" element={<ProtectedRoute><VehicleListPage /></ProtectedRoute>} />
-            <Route path="/vehicles/:id" element={<ProtectedRoute><VehicleDetailPage /></ProtectedRoute>} />
+            <Route path="/vehicles" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><VehicleListPage /></ProtectedRoute>} />
+            <Route path="/vehicles/:id" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><VehicleDetailPage /></ProtectedRoute>} />
 
             {/* Student Documents Route */}
-            <Route path="/student-documents" element={<ProtectedRoute><StudentDocumentListPage /></ProtectedRoute>} />
+            <Route path="/student-documents" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><StudentDocumentListPage /></ProtectedRoute>} />
 
             {/* Complaints Routes */}
-            <Route path="/complaints" element={<ProtectedRoute><ComplaintListPage /></ProtectedRoute>} />
-            <Route path="/complaints/:id" element={<ProtectedRoute><ComplaintDetailPage /></ProtectedRoute>} />
+            <Route path="/complaints" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ComplaintListPage /></ProtectedRoute>} />
+            <Route path="/complaints/:id" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ComplaintDetailPage /></ProtectedRoute>} />
 
             {/* Enquiry Routes */}
-            <Route path="/enquiries" element={<ProtectedRoute><EnquiryListPage /></ProtectedRoute>} />
+            <Route path="/enquiries" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><EnquiryListPage /></ProtectedRoute>} />
 
             {/* Payment & Refund Routes */}
-            <Route path="/payments" element={<ProtectedRoute><PaymentListPage /></ProtectedRoute>} />
-            <Route path="/daily-collection" element={<ProtectedRoute><DailyCollectionPage /></ProtectedRoute>} />
-            <Route path="/refund-notes" element={<ProtectedRoute><RefundCreditDebitPage /></ProtectedRoute>} />
+            <Route path="/payments" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><PaymentListPage /></ProtectedRoute>} />
+            <Route path="/daily-collection" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><DailyCollectionPage /></ProtectedRoute>} />
+            <Route path="/refund-notes" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><RefundCreditDebitPage /></ProtectedRoute>} />
 
             {/* Expenses Routes */}
-            <Route path="/expenses" element={<ProtectedRoute><ExpenseListPage /></ProtectedRoute>} />
+            <Route path="/expenses" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ExpenseListPage /></ProtectedRoute>} />
 
             {/* Student Ledger Routes */}
-            <Route path="/student-ledger" element={<ProtectedRoute><StudentLedgerPage /></ProtectedRoute>} />
-            <Route path="/student-ledger/:id" element={<ProtectedRoute><StudentLedgerPage /></ProtectedRoute>} />
+            <Route path="/student-ledger" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><StudentLedgerPage /></ProtectedRoute>} />
+            <Route path="/student-ledger/:id" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><StudentLedgerPage /></ProtectedRoute>} />
 
             {/* Services & Course Package Routes */}
-            <Route path="/services" element={<ProtectedRoute><ServicesPage /></ProtectedRoute>} />
-            <Route path="/course-fees" element={<ProtectedRoute><ServicesPage /></ProtectedRoute>} />
+            <Route path="/services" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ServicesPage /></ProtectedRoute>} />
+            <Route path="/course-fees" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ServicesPage /></ProtectedRoute>} />
 
             {/* Reports Route */}
-            <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
+            <Route path="/reports" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ReportsPage /></ProtectedRoute>} />
 
             {/* Users Route */}
             <Route path="/users" element={<ProtectedRoute allowedRoles={['Superadmin', 'Admin']}><UsersPage /></ProtectedRoute>} />

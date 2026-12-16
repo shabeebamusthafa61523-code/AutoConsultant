@@ -22,14 +22,41 @@ import {
   TrendingDown,
   Clock,
   Briefcase,
-  FileText
+  FileText,
+  Home,
+  Wallet
 } from 'lucide-react';
 
 const Sidebar = () => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { user, logout } = useAuth();
 
-  const navSections = [
+  const navSections =
+    user?.role === 'Student'
+      ? [
+          {
+            title: 'STUDENT CORNER 360',
+            items: [
+              { label: 'My Journey', path: '/?tab=home', icon: Home },
+              { label: 'Learn & LL', path: '/?tab=learn', icon: BookOpen },
+              { label: 'Classes', path: '/?tab=classes', icon: CalendarCheck },
+              { label: 'Fee & Receipts', path: '/?tab=fee', icon: Wallet },
+              { label: 'Profile & Support', path: '/?tab=more', icon: UserCheck }
+            ]
+          }
+        ]
+      : user?.role === 'Instructor'
+      ? [
+          {
+            title: 'INSTRUCTOR CLASS OS',
+            items: [
+              { label: 'Instructor Class OS', path: '/', icon: GraduationCap },
+              { label: 'Class Register', path: '/classes?tab=ledger', icon: CalendarCheck },
+              { label: 'Vehicles', path: '/vehicles', icon: Car }
+            ]
+          }
+        ]
+      : [
     {
       title: 'MAIN NAVIGATION',
       items: [
