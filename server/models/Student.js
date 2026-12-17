@@ -96,6 +96,12 @@ const studentSchema = new mongoose.Schema(
       ref: 'Batch',
       index: true
     },
+    assignedInstructor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Instructor',
+      default: null,
+      index: true
+    },
     batchHistory: [
       {
         batch: { type: mongoose.Schema.Types.ObjectId, ref: 'Batch' },

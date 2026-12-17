@@ -6,6 +6,7 @@ import LoadingSpinner from '../../components/LoadingSpinner';
 import ErrorMessage from '../../components/ErrorMessage';
 import { createStudent, getStudentById, updateStudent, checkDuplicateStudent } from '../../services/studentService';
 import { getBatches } from '../../services/batchService';
+import { getInstructors } from '../../services/instructorService';
 import { getCourseFees } from '../../services/courseFeeService';
 import {
   Save,
@@ -32,6 +33,7 @@ const StudentFormPage = () => {
   const isEdit = Boolean(id);
 
   const [batches, setBatches] = useState([]);
+  const [instructors, setInstructors] = useState([]);
   const [availableServices, setAvailableServices] = useState([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -83,6 +85,7 @@ const StudentFormPage = () => {
 
     // Section 4: Batch & Mandatory Next Action Workflow
     batch: '',
+    assignedInstructor: '',
     workflowStage: 'Registered',
     currentStatus: 'Active',
     nextAction: 'Verify Documents',
@@ -122,11 +125,13 @@ const StudentFormPage = () => {
       try {
         setLoading(true);
         setError(null);
-        const [batchList, feeList] = await Promise.all([
+        const [batchList, feeList, insList] = await Promise.all([
           getBatches(),
-          getCourseFees({ limit: 500 })
+          getCourseFees({ limit: 500 }),
+          getInstructors({ all: 'true' }).catch(() => [])
         ]);
         setBatches(batchList || []);
+        setInstructors(Array.isArray(insList) ? insList : insList?.instructors || insList?.data || []);
         const srvList = Array.isArray(feeList) ? feeList : (feeList?.data || []);
         setAvailableServices(srvList);
 
@@ -175,6 +180,7 @@ const StudentFormPage = () => {
             admissionNumber: student.admissionNumber || '',
 
             batch: student.batch ? (typeof student.batch === 'object' ? student.batch._id : student.batch) : '',
+            assignedInstructor: student.assignedInstructor ? (typeof student.assignedInstructor === 'object' ? student.assignedInstructor._id : student.assignedInstructor) : '',
             workflowStage: student.workflowStage || 'Registered',
             currentStatus: student.currentStatus || 'Active',
             nextAction: student.nextAction || 'Verify Documents',
@@ -379,6 +385,7 @@ const StudentFormPage = () => {
         paidAmount: paidNum,
         advanceAmount: advanceNum,
         batch: formData.batch || null,
+        assignedInstructor: formData.assignedInstructor || null,
         testDate: formData.testDate || null,
         dob: formData.dob || null
       };
@@ -872,6 +879,25 @@ const StudentFormPage = () => {
                 placeholder="e.g. 2026 NEW LL, BATCH 1, FINAL LL INTAKE"
                 className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 rounded-md text-xs font-bold"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Assigned Instructor (Individual)
+              </label>
+              <select
+                name="assignedInstructor"
+                value={formData.assignedInstructor}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 rounded-md text-xs font-semibold"
+              >
+                <option value="">— None (Use Batch Instructor) —</option>
+                {instructors.map((ins) => (
+                  <option key={ins._id} value={ins._id}>
+                    {ins.name} {ins.mobile ? `(${ins.mobile})` : ''}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>

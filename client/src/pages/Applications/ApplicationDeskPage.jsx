@@ -5,6 +5,7 @@ import Navbar from '../../components/Navbar';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import ErrorMessage from '../../components/ErrorMessage';
 import { getApplicationDeskData, saveApplicationDeskReview } from '../../services/applicationService';
+import { useAuth } from '../../context/AuthContext';
 import {
   CheckCircle2,
   Clock,
@@ -78,6 +79,7 @@ const stageAccentClass = (stageName) => {
 };
 
 const ApplicationDeskPage = () => {
+  const { canAction } = useAuth();
   const [students, setStudents] = useState([]);
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1288,20 +1290,24 @@ const ApplicationDeskPage = () => {
 
             {/* Drawer Footer */}
             <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex flex-wrap gap-2">
-              <button
-                disabled={saving}
-                onClick={() => handleSave(false)}
-                className="px-4 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-bold text-xs disabled:opacity-50"
-              >
-                {saving ? 'Saving...' : 'Save'}
-              </button>
-              <button
-                disabled={saving}
-                onClick={() => handleSave(true)}
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs disabled:opacity-50"
-              >
-                {saving ? 'Saving...' : 'Save & Next →'}
-              </button>
+              {canAction('applications.update_stage') && (
+                <>
+                  <button
+                    disabled={saving}
+                    onClick={() => handleSave(false)}
+                    className="px-4 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-bold text-xs disabled:opacity-50"
+                  >
+                    {saving ? 'Saving...' : 'Save'}
+                  </button>
+                  <button
+                    disabled={saving}
+                    onClick={() => handleSave(true)}
+                    className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs disabled:opacity-50"
+                  >
+                    {saving ? 'Saving...' : 'Save & Next →'}
+                  </button>
+                </>
+              )}
               <button
                 disabled={saving}
                 onClick={handleSkipPending}

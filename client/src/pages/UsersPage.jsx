@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import MainLayout from '../layouts/MainLayout';
 import Navbar from '../components/Navbar';
 import DataTable from '../components/DataTable';
@@ -7,10 +8,12 @@ import ErrorMessage from '../components/ErrorMessage';
 import EmptyState from '../components/EmptyState';
 import Modal from '../components/Modal';
 import ConfirmDeleteModal from '../components/ConfirmDeleteModal';
+import { useAuth } from '../context/AuthContext';
 import { getUsers, createUser, updateUser, deleteUser } from '../services/userService';
-import { Plus, Edit, Trash2, ShieldCheck, UserCheck, Eye, EyeOff } from 'lucide-react';
+import { Plus, Edit, Trash2, ShieldCheck, Shield, UserCheck, Eye, EyeOff } from 'lucide-react';
 
 const UsersPage = () => {
+  const { user: currentUser, canAction } = useAuth();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -38,7 +41,7 @@ const UsersPage = () => {
       setLoading(true);
       setError(null);
       const res = await getUsers();
-      setUsers(res || []);
+      setUsers((res || []).filter((u) => u.role !== 'Student'));
     } catch (err) {
       setError(err.message || 'Failed to fetch users');
     } finally {
@@ -169,18 +172,24 @@ const UsersPage = () => {
       className: 'text-right',
       cell: (row) => (
         <div className="flex items-center justify-end gap-2">
-          <button
-            onClick={() => handleOpenEditModal(row)}
-            className="p-1.5 text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded transition"
-          >
-            <Edit size={16} />
-          </button>
-          <button
-            onClick={() => setDeleteTarget(row)}
-            className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded transition"
-          >
-            <Trash2 size={16} />
-          </button>
+          {canAction('users.edit') && (
+            <button
+              onClick={() => handleOpenEditModal(row)}
+              title="Edit User"
+              className="p-1.5 text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded transition"
+            >
+              <Edit size={16} />
+            </button>
+          )}
+          {canAction('users.delete') && (
+            <button
+              onClick={() => setDeleteTarget(row)}
+              title="Delete User"
+              className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded transition"
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
         </div>
       )
     }
@@ -196,13 +205,27 @@ const UsersPage = () => {
             <h3 className="text-base font-bold text-slate-800">System Accounts & Authorization</h3>
             <p className="text-xs text-slate-400">Manage portal access credentials and admin roles</p>
           </div>
-          <button
-            onClick={handleOpenAddModal}
-            className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-sm rounded-md transition flex items-center gap-1.5 shadow-sm"
-          >
-            <Plus size={18} />
-            Add User Account
-          </button>
+          <div className="flex items-center gap-2">
+            {currentUser?.role === 'Superadmin' && (
+              <Link
+                to="/permissions"
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm rounded-md transition flex items-center gap-1.5 border border-slate-300 shadow-xs"
+                title="Configure Role Permissions"
+              >
+                <Shield size={16} className="text-red-600" />
+                Permissions
+              </Link>
+            )}
+            {canAction('users.create') && (
+              <button
+                onClick={handleOpenAddModal}
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-sm rounded-md transition flex items-center gap-1.5 shadow-sm"
+              >
+                <Plus size={18} />
+                Add User Account
+              </button>
+            )}
+          </div>
         </div>
 
         {loading ? (

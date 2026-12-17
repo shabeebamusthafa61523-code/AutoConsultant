@@ -7,6 +7,7 @@ export const createStudent = (data) => API.post('/students', data);
 export const updateStudent = (id, data) => API.put(`/students/${id}`, data);
 export const updateStudentStatus = (id, data) => API.patch(`/students/${id}/status`, data);
 export const toggleStudentCompleted = (id, completed) => API.patch(`/students/${id}/toggle-completed`, completed !== undefined ? { completed } : {});
+export const assignStudentInstructor = (id, instructorId) => API.patch(`/students/${id}/assign-instructor`, { instructorId: instructorId || null });
 export const transferStudentBatch = (id, data) => API.post(`/students/${id}/batch-transfer`, data);
 export const addStudentDocument = (id, data) => API.post(`/students/${id}/documents`, data);
 export const updateDocumentStatus = (id, docId, data) => API.patch(`/students/${id}/documents/${docId}`, data);

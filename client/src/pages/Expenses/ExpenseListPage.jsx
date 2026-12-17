@@ -389,6 +389,20 @@ const ExpenseListPage = () => {
       )
     },
     {
+      header: 'Reported By',
+      accessor: 'recordedBy',
+      cell: (row) => (
+        <div className="text-xs">
+          <span className="font-semibold text-slate-700 dark:text-slate-200 block">
+            {row.recordedBy?.name || 'Staff'}
+          </span>
+          {row.recordedBy?.role && (
+            <span className="text-[10px] text-slate-400">{row.recordedBy.role}</span>
+          )}
+        </div>
+      )
+    },
+    {
       header: 'Actions',
       accessor: 'actions',
       cell: (row) => (

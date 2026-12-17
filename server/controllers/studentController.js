@@ -4,6 +4,7 @@ const Application = require('../models/Application');
 const Batch = require('../models/Batch');
 const Instructor = require('../models/Instructor');
 const Class = require('../models/Class');
+const Schedule = require('../models/Schedule');
 const Payment = require('../models/Payment');
 const Attendance = require('../models/Attendance');
 const StudentDocument = require('../models/StudentDocument');
@@ -13,6 +14,7 @@ const generateStudentId = require('../utils/generateStudentId');
 const generateApplicationId = require('../utils/generateApplicationId');
 const { findMobileConflict } = require('../utils/checkMobileUnique');
 const notifyStudent = require('../utils/notifyStudent');
+const notifyInstructor = require('../utils/notifyInstructor');
 
 // Helper to sanitize Indian mobile numbers
 const cleanPhone = (val) => {
@@ -223,6 +225,68 @@ const getInstructorAssignedBatchIds = async (user) => {
   return batches.map((b) => b._id);
 };
 
+// Collect student IDs assigned to an instructor via individual/quick Schedules or logged Classes
+const getInstructorAccessibleStudentIds = async (user) => {
+  if (!user) return [];
+  const names = new Set();
+  if (user.name?.trim()) names.add(user.name.trim());
+  if (user.instructorRef) {
+    const insDoc = await Instructor.findById(user.instructorRef).select('name').lean();
+    if (insDoc?.name?.trim()) names.add(insDoc.name.trim());
+  }
+
+  const orConditions = [];
+  if (user.instructorRef) {
+    orConditions.push({ instructorRef: user.instructorRef });
+  }
+  for (const n of names) {
+    const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    orConditions.push({ instructor: new RegExp(`^${escaped}$`, 'i') });
+  }
+  if (orConditions.length === 0) return [];
+
+  const [schedules, classes] = await Promise.all([
+    Schedule.find({
+      $or: orConditions,
+      status: { $ne: 'Cancelled' },
+      state: { $ne: 'Voided' },
+    })
+      .select('student students')
+      .lean(),
+    Class.find({
+      $or: orConditions,
+      isVoid: { $ne: true },
+    })
+      .select('student')
+      .lean(),
+  ]);
+
+  const ids = new Set();
+  schedules.forEach((sch) => {
+    if (sch.student) ids.add(String(sch.student));
+    if (Array.isArray(sch.students)) {
+      sch.students.forEach((stId) => {
+        if (stId) ids.add(String(stId));
+      });
+    }
+  });
+  classes.forEach((c) => {
+    if (c.student) ids.add(String(c.student));
+  });
+
+  return Array.from(ids);
+};
+
+const canInstructorAccessStudent = async (user, student) => {
+  const assignedBatchIds = await getInstructorAssignedBatchIds(user);
+  const stuBatchId = String(student.batch?._id || student.batch || '');
+  const stuInsId = String(student.assignedInstructor?._id || student.assignedInstructor || '');
+  if (stuBatchId && assignedBatchIds.some((id) => String(id) === stuBatchId)) return true;
+  if (user.instructorRef && stuInsId === String(user.instructorRef)) return true;
+  const accessibleIds = await getInstructorAccessibleStudentIds(user);
+  return accessibleIds.includes(String(student._id));
+};
+
 // @desc    Get all students with advanced search, filtering & pagination
 // @route   GET /api/students
 const getStudents = async (req, res, next) => {
@@ -250,10 +314,23 @@ const getStudents = async (req, res, next) => {
 
     const query = {};
 
-    // Instructors only see students assigned to their batches
+    // Instructors only see students assigned to their batches, directly assigned, or scheduled/taught in quick classes
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      if (assignedBatchIds.length === 0) {
+      const [assignedBatchIds, accessibleStudentIds] = await Promise.all([
+        getInstructorAssignedBatchIds(req.user),
+        getInstructorAccessibleStudentIds(req.user),
+      ]);
+      const insScope = [];
+      if (assignedBatchIds.length > 0) {
+        insScope.push({ batch: { $in: assignedBatchIds } });
+      }
+      if (req.user.instructorRef) {
+        insScope.push({ assignedInstructor: req.user.instructorRef });
+      }
+      if (accessibleStudentIds.length > 0) {
+        insScope.push({ _id: { $in: accessibleStudentIds } });
+      }
+      if (insScope.length === 0) {
         if (limit === 'all' || all === 'true') {
           return res.json([]);
         }
@@ -262,7 +339,8 @@ const getStudents = async (req, res, next) => {
           pagination: { total: 0, page: 1, totalPages: 1, limit: parseInt(limit, 10) || 20 }
         });
       }
-      query.batch = { $in: assignedBatchIds };
+      query.$and = query.$and || [];
+      query.$and.push({ $or: insScope });
     }
 
     // Global multi-field search across all 26 fields
@@ -362,6 +440,7 @@ const getStudents = async (req, res, next) => {
     if (limit === 'all' || all === 'true') {
       const allStudents = await Student.find(query)
         .populate('batch', 'name courseLicenceType session startTime endTime instructor')
+        .populate('assignedInstructor', 'name mobile')
         .sort(sort);
 
       // If client also filtered by virtual feeStatus
@@ -379,6 +458,7 @@ const getStudents = async (req, res, next) => {
     const total = await Student.countDocuments(query);
     const students = await Student.find(query)
       .populate('batch', 'name courseLicenceType session startTime endTime instructor')
+      .populate('assignedInstructor', 'name mobile')
       .sort(sort)
       .skip(skip)
       .limit(limitNum);
@@ -404,6 +484,7 @@ const getStudentById = async (req, res, next) => {
   try {
     const student = await Student.findById(req.params.id)
       .populate('batch')
+      .populate('assignedInstructor', 'name mobile')
       .populate('batchHistory.batch', 'name session instructor startTime endTime')
       .populate('enquiry');
 
@@ -413,11 +494,10 @@ const getStudentById = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -433,6 +513,7 @@ const getStudentDetails = async (req, res, next) => {
   try {
     const student = await Student.findById(req.params.id)
       .populate('batch')
+      .populate('assignedInstructor', 'name mobile')
       .populate('batchHistory.batch', 'name session instructor startTime endTime')
       .populate('enquiry');
 
@@ -442,11 +523,10 @@ const getStudentDetails = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -792,16 +872,18 @@ const updateStudent = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
     // Never allow client to mutate studentId
     delete req.body.studentId;
+    if (req.body.assignedInstructor === '') {
+      req.body.assignedInstructor = null;
+    }
 
     const errors = await validateStudentInput(req.body, true, student._id);
     if (errors.length > 0) {
@@ -1010,11 +1092,10 @@ const updateStudentStatus = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -1049,11 +1130,10 @@ const transferStudentBatch = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -1123,11 +1203,10 @@ const addStudentDocument = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -1173,11 +1252,10 @@ const updateDocumentStatus = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -1217,11 +1295,10 @@ const deleteStudent = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -1581,11 +1658,10 @@ const addStudentService = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -1688,11 +1764,10 @@ const getStudentClassSlip = async (req, res, next) => {
     }
 
     if (req.user?.role === 'Instructor') {
-      const assignedBatchIds = await getInstructorAssignedBatchIds(req.user);
-      const stuBatchId = String(student.batch?._id || student.batch || '');
-      if (!stuBatchId || !assignedBatchIds.some((id) => String(id) === stuBatchId)) {
+      const allowed = await canInstructorAccessStudent(req.user, student);
+      if (!allowed) {
         res.status(403);
-        throw new Error('Not authorized to view a student outside your assigned batches');
+        throw new Error('Not authorized to view a student outside your assigned batches or students');
       }
     }
 
@@ -2101,6 +2176,77 @@ const toggleStudentCompleted = async (req, res, next) => {
   }
 };
 
+// @desc    Assign or unassign an individual instructor to a student
+// @route   PATCH /api/students/:id/assign-instructor
+const assignStudentInstructor = async (req, res, next) => {
+  try {
+    const { instructorId } = req.body;
+    const student = await Student.findById(req.params.id);
+    if (!student) {
+      res.status(404);
+      throw new Error('Student not found');
+    }
+
+    let insDoc = null;
+    if (instructorId) {
+      insDoc = await Instructor.findById(instructorId).select('name mobile');
+      if (!insDoc) {
+        res.status(404);
+        throw new Error('Instructor not found');
+      }
+      student.assignedInstructor = insDoc._id;
+    } else {
+      student.assignedInstructor = null;
+    }
+
+    student.timeline.push({
+      action: insDoc ? 'Instructor Assigned' : 'Instructor Unassigned',
+      category: 'General',
+      description: insDoc
+        ? `Assigned individual instructor: ${insDoc.name}`
+        : 'Removed individual instructor assignment',
+      timestamp: new Date(),
+      performedBy: req.user?.name || 'Office Staff'
+    });
+
+    await student.save();
+    await student.populate('assignedInstructor', 'name mobile');
+
+    await AuditLog.logAction({
+      user: req.user,
+      action: 'STUDENT_INSTRUCTOR_ASSIGNED',
+      entity: 'Student',
+      entityId: student._id,
+      details: {
+        studentId: student.studentId,
+        assignedInstructor: insDoc ? insDoc.name : null
+      },
+      req
+    });
+
+    if (insDoc) {
+      await notifyInstructor({
+        instructorRef: insDoc._id,
+        instructorName: insDoc.name,
+        category: 'student',
+        title: 'Student Assigned',
+        message: `${student.fullName} (${student.studentId || ''}) has been assigned to you.`,
+        link: '/?tab=students',
+        actorName: req.user?.name || 'Office Staff',
+        refId: student._id
+      });
+    }
+
+    res.json({
+      success: true,
+      message: insDoc ? `Assigned to ${insDoc.name}` : 'Instructor unassigned',
+      student
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getStudents,
   getStudentById,
@@ -2120,5 +2266,6 @@ module.exports = {
   getStudentLogin,
   provisionStudentLogin,
   updateStudentLoginPassword,
-  toggleStudentCompleted
+  toggleStudentCompleted,
+  assignStudentInstructor
 };

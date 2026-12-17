@@ -179,7 +179,7 @@ const loginUser = async (req, res, next) => {
 // @route   GET /api/users
 const getUsers = async (req, res, next) => {
   try {
-    const users = await User.find().select('-password').sort({ createdAt: -1 });
+    const users = await User.find({ role: { $ne: 'Student' } }).select('-password').sort({ createdAt: -1 });
     res.json(users);
   } catch (error) {
     next(error);

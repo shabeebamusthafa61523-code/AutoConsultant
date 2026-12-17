@@ -133,7 +133,7 @@ const csvCell = (v) => {
 };
 
 const ClassPlanningPage = () => {
-  const { user } = useAuth();
+  const { user, canAction } = useAuth();
   const isStaff = ['Superadmin', 'Admin', 'Manager', 'Staff'].includes(user?.role);
   const isAdmin = ['Superadmin', 'Admin'].includes(user?.role);
 
@@ -993,7 +993,7 @@ const ClassPlanningPage = () => {
                 >
                   <RefreshCw size={14} /> Refresh
                 </button>
-                {isStaff && (
+                {isStaff && canAction('classes.schedule') && (
                   <button
                     onClick={() => openNewSession(curDate)}
                     className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs"
@@ -1286,12 +1286,14 @@ const ClassPlanningPage = () => {
                                     >
                                       Edit
                                     </button>
-                                    <button
-                                      onClick={() => handleCancelSession(s)}
-                                      className="px-2.5 py-1.5 rounded-lg text-red-600 text-xs font-semibold"
-                                    >
-                                      Cancel
-                                    </button>
+                                    {canAction('classes.cancel') && (
+                                      <button
+                                        onClick={() => handleCancelSession(s)}
+                                        className="px-2.5 py-1.5 rounded-lg text-red-600 text-xs font-semibold"
+                                      >
+                                        Cancel
+                                      </button>
+                                    )}
                                   </>
                                 )}
                               </>
@@ -1304,12 +1306,14 @@ const ClassPlanningPage = () => {
                                 >
                                   ✔ Attendance
                                 </button>
-                                <button
-                                  onClick={() => openComplete(s)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1"
-                                >
-                                  <Square size={11} /> Complete
-                                </button>
+                                {canAction('classes.complete') && (
+                                  <button
+                                    onClick={() => openComplete(s)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1"
+                                  >
+                                    <Square size={11} /> Complete
+                                  </button>
+                                )}
                                 {isStaff && (
                                   <button
                                     onClick={() => openEditSession(s)}

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import MainLayout from '../../layouts/MainLayout';
 import Navbar from '../../components/Navbar';
 import LoadingSpinner from '../../components/LoadingSpinner';
@@ -10,9 +11,10 @@ import {
   createClass,
   voidClass,
   getSchedules,
+  createSchedule,
+  updateSchedule,
   completeSchedule
 } from '../../services/classService';
-import { createPendingCollection } from '../../services/paymentService';
 import { createExpense } from '../../services/expenseService';
 import { getVehicles } from '../../services/vehicleService';
 import { getInstructors } from '../../services/instructorService';
@@ -28,17 +30,26 @@ import {
   Search,
   CheckCircle2,
   Ban,
-  IndianRupee,
-  SlidersHorizontal
+  SlidersHorizontal,
+  History,
+  Bell
 } from 'lucide-react';
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 
 const InstructorOSPage = () => {
-  const { user } = useAuth();
+  const { user, canAction } = useAuth();
   const isStaff = ['Superadmin', 'Admin', 'Manager', 'Staff'].includes(user?.role);
+  const [searchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState('students');
+  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'students');
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (tabParam && ['students', 'daily-log', 'class-plan', 'class-history', 'reports'].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -56,6 +67,7 @@ const InstructorOSPage = () => {
   const [progressFilter, setProgressFilter] = useState('all');
   const [logDate, setLogDate] = useState(todayISO());
   const [onlyMine, setOnlyMine] = useState(!['Superadmin', 'Admin', 'Manager', 'Staff'].includes(user?.role));
+  const [historySearch, setHistorySearch] = useState('');
 
   // Modals
   const [selectedStudent, setSelectedStudent] = useState(null);
@@ -64,6 +76,15 @@ const InstructorOSPage = () => {
   const [fuelOpen, setFuelOpen] = useState(false);
   const [voidTarget, setVoidTarget] = useState(null);
   const [voidReason, setVoidReason] = useState('');
+  const [assignedAlertOpen, setAssignedAlertOpen] = useState(false);
+  const [ackScheduleIds, setAckScheduleIds] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem(`benz_ack_schedules_${user?._id || 'anon'}`);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Forms
   const [profileForm, setProfileForm] = useState({
@@ -75,6 +96,8 @@ const InstructorOSPage = () => {
   const [classForm, setClassForm] = useState({
     student: '',
     classDate: todayISO(),
+    timeSlot: '07:00 AM - 08:30 AM',
+    status: 'Completed',
     trainingType: 'Road Driving',
     km: 5,
     hPracticeCount: 0,
@@ -86,11 +109,6 @@ const InstructorOSPage = () => {
     amount: '',
     vehicleNo: '',
     date: todayISO(),
-    notes: ''
-  });
-  const [collectionForm, setCollectionForm] = useState({
-    amount: '',
-    paymentMethod: 'Cash',
     notes: ''
   });
   const [overrideTarget, setOverrideTarget] = useState('25');
@@ -137,6 +155,26 @@ const InstructorOSPage = () => {
     loadData();
   }, []);
 
+  // Poll schedules every 15s and on window focus for Instructor so newly assigned classes pop up automatically
+  useEffect(() => {
+    if (isStaff || user?.role !== 'Instructor') return undefined;
+    const refreshSchedulesOnly = async () => {
+      try {
+        const schRes = await getSchedules({ all: 'true' });
+        const schList = Array.isArray(schRes) ? schRes : schRes?.schedules || [];
+        setSchedules(schList);
+      } catch {
+        // ignore silent poll errors
+      }
+    };
+    const timer = setInterval(refreshSchedulesOnly, 15000);
+    window.addEventListener('focus', refreshSchedulesOnly);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refreshSchedulesOnly);
+    };
+  }, [isStaff, user?.role]);
+
   const selectedInstructor = useMemo(() => {
     if (!isStaff || selectedInstructorId === 'all') return null;
     return instructors.find((i) => String(i._id) === String(selectedInstructorId)) || null;
@@ -156,6 +194,57 @@ const InstructorOSPage = () => {
     );
   }, [selectedInstructor, batches]);
 
+  const visibleSchedules = useMemo(() => {
+    if (selectedInstructor) {
+      const targetName = String(selectedInstructor.name || '').toLowerCase();
+      return schedules.filter(
+        (sch) =>
+          String(sch.instructorRef?._id || sch.instructorRef || '') === String(selectedInstructor._id) ||
+          String(sch.instructor || '').toLowerCase() === targetName
+      );
+    }
+    if (!isStaff && user?.role === 'Instructor') {
+      const uRef = user.instructorRef ? String(user.instructorRef) : '';
+      const uName = String(user.name || '').trim().toLowerCase();
+      return schedules.filter((sch) => {
+        const sRef = String(sch.instructorRef?._id || sch.instructorRef || '');
+        const sName = String(sch.instructor || '').trim().toLowerCase();
+        return (uRef && sRef === uRef) || (uName && sName === uName);
+      });
+    }
+    return schedules;
+  }, [schedules, selectedInstructor, isStaff, user]);
+
+  const activeClassPlans = useMemo(() => {
+    return visibleSchedules.filter(
+      (sch) => sch.status !== 'Completed' && sch.status !== 'Cancelled' && sch.state !== 'Voided'
+    );
+  }, [visibleSchedules]);
+
+  const unseenAssignedSchedules = useMemo(() => {
+    return activeClassPlans.filter((sch) => !ackScheduleIds.includes(String(sch._id)));
+  }, [activeClassPlans, ackScheduleIds]);
+
+  useEffect(() => {
+    if (!isStaff && !loading && unseenAssignedSchedules.length > 0) {
+      setAssignedAlertOpen(true);
+    } else if (unseenAssignedSchedules.length === 0) {
+      setAssignedAlertOpen(false);
+    }
+  }, [isStaff, loading, unseenAssignedSchedules.length]);
+
+  const dismissAssignedAlert = (goToClassPlan = false) => {
+    const ids = Array.from(new Set([...ackScheduleIds, ...unseenAssignedSchedules.map((s) => String(s._id))]));
+    setAckScheduleIds(ids);
+    try {
+      sessionStorage.setItem(`benz_ack_schedules_${user?._id || 'anon'}`, JSON.stringify(ids));
+    } catch {
+      // ignore storage errors
+    }
+    setAssignedAlertOpen(false);
+    if (goToClassPlan) setActiveTab('class-plan');
+  };
+
   const scopedStudents = useMemo(() => {
     if (!selectedInstructor) return students;
     const targetName = String(selectedInstructor.name || '').toLowerCase();
@@ -169,21 +258,28 @@ const InstructorOSPage = () => {
         .map((c) => String(c.student?._id || c.student || ''))
     );
 
+    const scheduledStudentIds = new Set();
+    visibleSchedules.forEach((sch) => {
+      if (sch.status === 'Cancelled' || sch.state === 'Voided') return;
+      if (sch.student) scheduledStudentIds.add(String(sch.student?._id || sch.student));
+      if (Array.isArray(sch.students)) {
+        sch.students.forEach((st) => {
+          if (st) scheduledStudentIds.add(String(st?._id || st));
+        });
+      }
+    });
+
     return students.filter((s) => {
       const bId = String(s.batch?._id || s.batch || '');
-      return (instructorBatchIds && instructorBatchIds.has(bId)) || classStudentIds.has(String(s._id));
+      const insId = String(s.assignedInstructor?._id || s.assignedInstructor || '');
+      return (
+        insId === String(selectedInstructor._id) ||
+        (instructorBatchIds && instructorBatchIds.has(bId)) ||
+        classStudentIds.has(String(s._id)) ||
+        scheduledStudentIds.has(String(s._id))
+      );
     });
-  }, [students, selectedInstructor, instructorBatchIds, classes]);
-
-  const visibleSchedules = useMemo(() => {
-    if (!selectedInstructor) return schedules;
-    const targetName = String(selectedInstructor.name || '').toLowerCase();
-    return schedules.filter(
-      (sch) =>
-        String(sch.instructorRef?._id || sch.instructorRef || '') === String(selectedInstructor._id) ||
-        String(sch.instructor || '').toLowerCase() === targetName
-    );
-  }, [schedules, selectedInstructor]);
+  }, [students, selectedInstructor, instructorBatchIds, classes, visibleSchedules]);
 
   const filteredStudents = useMemo(() => {
     return scopedStudents.filter((s) => {
@@ -216,6 +312,29 @@ const InstructorOSPage = () => {
       return true;
     });
   }, [classes, logDate, onlyMine, user, isStaff, selectedInstructor]);
+
+  const instructorClassHistory = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    return classes
+      .filter((c) => {
+        if (c.status && c.status !== 'Completed') return false;
+        if (selectedInstructor) {
+          const sameRef = String(c.instructorRef?._id || c.instructorRef || '') === String(selectedInstructor._id);
+          const sameName = (c.instructor || '').toLowerCase() === String(selectedInstructor.name || '').toLowerCase();
+          if (!sameRef && !sameName) return false;
+        } else if (!isStaff && user?.name) {
+          const sameRef = user.instructorRef && String(c.instructorRef?._id || c.instructorRef) === String(user.instructorRef);
+          const sameName = (c.instructor || '').toLowerCase() === user.name.toLowerCase();
+          if (!sameRef && !sameName) return false;
+        }
+        if (q) {
+          const hay = `${c.student?.fullName || ''} ${c.student?.studentId || ''} ${c.trainingType || ''} ${c.vehicleNo || ''} ${c.notes || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.classDate || b.createdAt || 0) - new Date(a.classDate || a.createdAt || 0));
+  }, [classes, selectedInstructor, isStaff, user, historySearch]);
 
   const studentClasses = useMemo(() => {
     if (!selectedStudent) return [];
@@ -306,23 +425,41 @@ const InstructorOSPage = () => {
 
   const handleCreateClass = async (e) => {
     e.preventDefault();
-    if (classForm.classDate > todayISO()) {
-      setError('Future dates are not allowed');
+    if (classForm.status !== 'Scheduled' && classForm.classDate > todayISO()) {
+      setError('Future dates are only allowed for Scheduled classes');
       return;
     }
     try {
-      await createClass({
-        ...classForm,
-        km: Number(classForm.km) || 0,
-        hPracticeCount: Number(classForm.hPracticeCount) || 0,
-        hours: Number(classForm.hours) || 1,
-        instructorRef: user?.instructorRef || undefined,
-        instructor: user?.name || 'Instructor'
-      });
+      if (classForm.status === 'Scheduled') {
+        await createSchedule({
+          date: classForm.classDate,
+          timeSlot: classForm.timeSlot || '07:00 AM - 08:30 AM',
+          classType: classForm.trainingType,
+          instructor: selectedInstructor?.name || user?.name || 'Instructor',
+          instructorRef: selectedInstructor?._id || user?.instructorRef || null,
+          vehicleNo: classForm.vehicleNo || '',
+          students: [classForm.student],
+          remarks: classForm.notes || '',
+          status: 'Scheduled'
+        });
+        notify('Class scheduled to Class Plan');
+      } else {
+        await createClass({
+          ...classForm,
+          km: Number(classForm.km) || 0,
+          hPracticeCount: Number(classForm.hPracticeCount) || 0,
+          hours: Number(classForm.hours) || 1,
+          instructorRef: selectedInstructor?._id || user?.instructorRef || undefined,
+          instructor: selectedInstructor?.name || user?.name || 'Instructor'
+        });
+        notify('Class session logged');
+      }
       setAddClassOpen(false);
       setClassForm({
         student: '',
         classDate: todayISO(),
+        timeSlot: '07:00 AM - 08:30 AM',
+        status: 'Completed',
         trainingType: 'Road Driving',
         km: 5,
         hPracticeCount: 0,
@@ -330,7 +467,6 @@ const InstructorOSPage = () => {
         vehicleNo: '',
         notes: ''
       });
-      notify('Class session logged');
       await loadData();
     } catch (err) {
       setError(err.message || 'Failed to create class');
@@ -352,23 +488,6 @@ const InstructorOSPage = () => {
       notify('Fuel expense logged');
     } catch (err) {
       setError(err.message || 'Failed to log fuel expense');
-    }
-  };
-
-  const handlePendingCollection = async (e) => {
-    e.preventDefault();
-    if (!selectedStudent) return;
-    try {
-      await createPendingCollection({
-        student: selectedStudent._id,
-        amount: Number(collectionForm.amount),
-        paymentMethod: collectionForm.paymentMethod,
-        notes: collectionForm.notes
-      });
-      setCollectionForm({ amount: '', paymentMethod: 'Cash', notes: '' });
-      notify('Pending collection submitted for Admin verification');
-    } catch (err) {
-      setError(err.message || 'Failed to submit pending collection');
     }
   };
 
@@ -413,6 +532,18 @@ const InstructorOSPage = () => {
       await loadData();
     } catch (err) {
       setError(err.message || 'Failed to complete schedule');
+    }
+  };
+
+  const handleCancelSchedule = async (sch) => {
+    const reason = window.prompt('Reason for cancelling this scheduled class?', 'Cancelled by instructor');
+    if (reason === null) return;
+    try {
+      await updateSchedule(sch._id, { status: 'Cancelled', cancelReason: reason });
+      notify('Scheduled class cancelled');
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to cancel schedule');
     }
   };
 
@@ -467,7 +598,7 @@ const InstructorOSPage = () => {
             </div>
             <div className="flex flex-wrap gap-3 text-xs font-semibold text-slate-600 dark:text-slate-300">
               <span>Students: <b>{scopedStudents.length}</b></span>
-              <span>Schedules: <b>{visibleSchedules.length}</b></span>
+              <span>Schedules: <b>{activeClassPlans.length}</b></span>
               <span>Sessions: <b>{reportStats.sessions}</b></span>
               <span>Road: <b>{reportStats.totalKm} km</b></span>
               <span>H: <b>{reportStats.totalH}</b></span>
@@ -481,7 +612,8 @@ const InstructorOSPage = () => {
             {[
               { id: 'students', label: `Students (${scopedStudents.length})`, icon: Users },
               { id: 'daily-log', label: `Daily Log (${filteredLogs.length})`, icon: CalendarCheck },
-              { id: 'class-plan', label: `Class Plan (${visibleSchedules.length})`, icon: ClipboardList },
+              { id: 'class-plan', label: `Class Plan (${activeClassPlans.length})`, icon: ClipboardList },
+              { id: 'class-history', label: `Class History (${instructorClassHistory.length})`, icon: History },
               { id: 'reports', label: 'Reports', icon: BarChart3 }
             ].map((tab) => {
               const Icon = tab.icon;
@@ -584,9 +716,18 @@ const InstructorOSPage = () => {
                                 {stu.studentId} • {stu.primaryMobile || 'No Mobile'}
                               </p>
                             </div>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
-                              {tp.status || 'Not Started'}
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {selectedInstructor &&
+                                String(stu.assignedInstructor?._id || stu.assignedInstructor || '') !== String(selectedInstructor._id) &&
+                                !(instructorBatchIds && instructorBatchIds.has(String(stu.batch?._id || stu.batch || ''))) && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    Quick Class
+                                  </span>
+                                )}
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                                {tp.status || 'Not Started'}
+                              </span>
+                            </div>
                           </div>
 
                           <div className="mt-3 space-y-1.5">
@@ -713,12 +854,12 @@ const InstructorOSPage = () => {
             {/* TAB 3: CLASS PLAN */}
             {activeTab === 'class-plan' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {visibleSchedules.length === 0 ? (
+                {activeClassPlans.length === 0 ? (
                   <div className="col-span-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-slate-400">
-                    No scheduled class plans found. Use "+ Add Class" to log ad-hoc sessions.
+                    No pending scheduled classes. Completed classes appear in Class History.
                   </div>
                 ) : (
-                  visibleSchedules.map((sch) => {
+                  activeClassPlans.map((sch) => {
                     const stuNames = Array.isArray(sch.students) && sch.students.length > 0
                       ? sch.students.map((s) => s.fullName).filter(Boolean).join(', ')
                       : 'Batch Session';
@@ -751,14 +892,24 @@ const InstructorOSPage = () => {
                             {sch.date ? new Date(sch.date).toLocaleDateString('en-IN') : '—'} • {sch.timeSlot || 'Slot TBD'} • {sch.classType || 'Road & H'}
                           </p>
                         </div>
-                        {canComplete && (
-                          <button
-                            onClick={() => handleCompleteSchedule(sch)}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shrink-0"
-                          >
-                            Mark Complete
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2 shrink-0">
+                          {canComplete && canAction('classes.complete') && (
+                            <button
+                              onClick={() => handleCompleteSchedule(sch)}
+                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shrink-0"
+                            >
+                              Mark Complete
+                            </button>
+                          )}
+                          {canComplete && canAction('classes.cancel') && (
+                            <button
+                              onClick={() => handleCancelSchedule(sch)}
+                              className="px-2.5 py-1.5 border border-red-200 text-red-600 hover:bg-red-50 rounded-md text-xs font-bold shrink-0"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })
@@ -766,7 +917,84 @@ const InstructorOSPage = () => {
               </div>
             )}
 
-            {/* TAB 4: REPORTS (Training Operational Summary Only) */}
+            {/* TAB 4: CLASS HISTORY */}
+            {activeTab === 'class-history' && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="relative flex-1 min-w-[220px] max-w-sm">
+                    <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="text"
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                      placeholder="Search student, type, vehicle, notes..."
+                      className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div className="text-xs font-semibold text-slate-500">
+                    Total Classes: <span className="text-slate-900 dark:text-white font-bold">{instructorClassHistory.length}</span>
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[10px]">
+                      <tr>
+                        <th className="p-3">Date</th>
+                        <th className="p-3">Time</th>
+                        <th className="p-3">Student</th>
+                        <th className="p-3">Type</th>
+                        <th className="p-3">KM / H</th>
+                        <th className="p-3">Vehicle</th>
+                        <th className="p-3">Instructor</th>
+                        <th className="p-3">Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                      {instructorClassHistory.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="p-6 text-center text-slate-400">
+                            No class history found for this instructor.
+                          </td>
+                        </tr>
+                      ) : (
+                        instructorClassHistory.map((cls) => (
+                          <tr key={cls._id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                            <td className="p-3 font-mono whitespace-nowrap">
+                              {cls.classDate ? new Date(cls.classDate).toLocaleDateString('en-IN') : '—'}
+                            </td>
+                            <td className="p-3 font-mono whitespace-nowrap text-slate-500">
+                              {cls.timeSlot || '—'}
+                            </td>
+                            <td className="p-3 font-bold text-slate-800 dark:text-slate-100">
+                              {cls.student?.fullName || 'Student'}
+                              {cls.student?.studentId && (
+                                <span className="block text-[10px] font-mono font-normal text-slate-400">
+                                  {cls.student.studentId}
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-3">{cls.trainingType || '—'}</td>
+                            <td className="p-3 font-mono whitespace-nowrap">
+                              {cls.km || 0} km / {cls.hPracticeCount || cls.hCount || 0} H
+                            </td>
+                            <td className="p-3 font-mono text-slate-600 dark:text-slate-300">
+                              {cls.vehicleNo || cls.vehicleRef?.vehicleNumber || '—'}
+                            </td>
+                            <td className="p-3">{cls.instructor || '—'}</td>
+                            <td className="p-3 text-slate-500 max-w-xs truncate" title={cls.notes || ''}>
+                              {cls.notes || '—'}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 5: REPORTS (Training Operational Summary Only) */}
             {activeTab === 'reports' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {[
@@ -825,50 +1053,6 @@ const InstructorOSPage = () => {
                 </button>
               </div>
             </div>
-
-            {/* Pending Collection Form */}
-            <form
-              onSubmit={handlePendingCollection}
-              className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3.5 space-y-2.5"
-            >
-              <div className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-300">
-                <IndianRupee size={14} />
-                <span>Report Pending Fee Collection (Requires Admin Verification)</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  value={collectionForm.amount}
-                  onChange={(e) => setCollectionForm({ ...collectionForm, amount: e.target.value })}
-                  placeholder="Amount (₹)"
-                  className="px-2.5 py-1.5 border border-amber-300 rounded bg-white dark:bg-slate-800"
-                />
-                <select
-                  value={collectionForm.paymentMethod}
-                  onChange={(e) => setCollectionForm({ ...collectionForm, paymentMethod: e.target.value })}
-                  className="px-2.5 py-1.5 border border-amber-300 rounded bg-white dark:bg-slate-800"
-                >
-                  <option value="Cash">Cash</option>
-                  <option value="UPI">UPI</option>
-                  <option value="Bank Transfer">Bank Transfer</option>
-                </select>
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded font-bold"
-                >
-                  Submit Pending
-                </button>
-              </div>
-              <input
-                type="text"
-                value={collectionForm.notes}
-                onChange={(e) => setCollectionForm({ ...collectionForm, notes: e.target.value })}
-                placeholder="Optional collection note"
-                className="w-full px-2.5 py-1.5 border border-amber-300 rounded bg-white dark:bg-slate-800"
-              />
-            </form>
 
             {/* Class History */}
             <div>
@@ -966,9 +1150,26 @@ const InstructorOSPage = () => {
             ))}
           </select>
           <div className="grid grid-cols-2 gap-2">
+            <select
+              value={classForm.status || 'Completed'}
+              onChange={(e) => setClassForm({ ...classForm, status: e.target.value })}
+              className="px-3 py-2 border border-slate-300 rounded-md font-semibold"
+            >
+              <option value="Completed">Completed (Log to History)</option>
+              <option value="Scheduled">Scheduled (Add to Class Plan)</option>
+            </select>
+            <input
+              type="text"
+              value={classForm.timeSlot || ''}
+              onChange={(e) => setClassForm({ ...classForm, timeSlot: e.target.value })}
+              placeholder="07:00 AM - 08:30 AM"
+              className="px-3 py-2 border border-slate-300 rounded-md"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
             <input
               type="date"
-              max={todayISO()}
+              max={classForm.status === 'Scheduled' ? undefined : todayISO()}
               required
               value={classForm.classDate}
               onChange={(e) => setClassForm({ ...classForm, classDate: e.target.value })}
@@ -1101,6 +1302,74 @@ const InstructorOSPage = () => {
             Confirm Void
           </button>
         </form>
+      </Modal>
+
+      {/* Assigned Class Pop-up Alert for Instructor */}
+      <Modal
+        isOpen={assignedAlertOpen && unseenAssignedSchedules.length > 0}
+        onClose={() => dismissAssignedAlert(false)}
+        title={`Assigned Classes (${unseenAssignedSchedules.length})`}
+      >
+        <div className="space-y-3 text-xs">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold">
+            <Bell size={15} className="shrink-0" />
+            <span>You have {unseenAssignedSchedules.length} assigned class session(s).</span>
+          </div>
+
+          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+            {unseenAssignedSchedules.map((sch) => {
+              const stuNames =
+                Array.isArray(sch.students) && sch.students.length > 0
+                  ? sch.students.map((s) => s.fullName).filter(Boolean).join(', ')
+                  : 'Batch Session';
+              return (
+                <div
+                  key={sch._id}
+                  className="p-3 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">{stuNames}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {sch.date ? new Date(sch.date).toLocaleDateString('en-IN') : '—'} • {sch.timeSlot || 'Slot TBD'} • {sch.classType || 'Road & H'}
+                    </div>
+                    {sch.vehicleNo && (
+                      <div className="text-[11px] text-slate-500 font-mono">Vehicle: {sch.vehicleNo}</div>
+                    )}
+                    {sch.remarks && (
+                      <div className="text-[11px] text-slate-400 truncate">{sch.remarks}</div>
+                    )}
+                  </div>
+                  {canAction('classes.complete') && (
+                    <button
+                      type="button"
+                      onClick={() => handleCompleteSchedule(sch)}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shrink-0"
+                    >
+                      Mark Complete
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => dismissAssignedAlert(true)}
+              className="px-3 py-1.5 rounded-md border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+            >
+              View Class Plan
+            </button>
+            <button
+              type="button"
+              onClick={() => dismissAssignedAlert(false)}
+              className="px-3 py-1.5 rounded-md bg-slate-900 text-white font-semibold hover:bg-slate-800"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
       </Modal>
     </MainLayout>
   );
