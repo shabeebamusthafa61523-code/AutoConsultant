@@ -79,7 +79,7 @@ const syncStudentTrainingProgress = async (studentId) => {
       progressStatus = 'In Progress';
     }
 
-    student.trainingProgress = {
+    const nextProgress = {
       ...(student.trainingProgress || {}),
       status: progressStatus,
       roadClassesCount: calcRoadClasses || roadClassesCount,
@@ -94,7 +94,7 @@ const syncStudentTrainingProgress = async (studentId) => {
       latestClassDate
     };
 
-    await student.save();
+    await Student.updateOne({ _id: studentId }, { $set: { trainingProgress: nextProgress } });
 
     // Sync to Application trainingSummary as required by R&D architecture
     await Application.updateMany(
@@ -248,6 +248,7 @@ const getClasses = async (req, res, next) => {
         .populate('batch', 'name batchNumber session')
         .populate('instructorRef', 'instructorId name mobile designation')
         .populate('vehicleRef', 'vehicleId vehicleNumber brand model')
+        .populate('scheduleRef', 'startedAt endedAt attendance')
         .populate('createdBy', 'name role')
         .sort({ [sortBy]: sortOrder === 'asc' ? 1 : -1, createdAt: -1 });
 
@@ -264,6 +265,7 @@ const getClasses = async (req, res, next) => {
       .populate('batch', 'name batchNumber session')
       .populate('instructorRef', 'instructorId name mobile designation')
       .populate('vehicleRef', 'vehicleId vehicleNumber brand model')
+      .populate('scheduleRef', 'startedAt endedAt attendance')
       .populate('createdBy', 'name role')
       .sort({ [sortBy]: sortOrder === 'asc' ? 1 : -1, createdAt: -1 })
       .skip(skip)

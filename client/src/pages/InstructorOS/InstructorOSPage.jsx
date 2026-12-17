@@ -13,6 +13,7 @@ import {
   getSchedules,
   createSchedule,
   updateSchedule,
+  startScheduleSession,
   completeSchedule
 } from '../../services/classService';
 import { createExpense } from '../../services/expenseService';
@@ -522,6 +523,16 @@ const InstructorOSPage = () => {
     }
   };
 
+  const handleStartSchedule = async (sch) => {
+    try {
+      await startScheduleSession(sch._id);
+      notify('Class started (Live)');
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to start class');
+    }
+  };
+
   const handleCompleteSchedule = async (sch) => {
     try {
       await completeSchedule(sch._id, {
@@ -893,6 +904,19 @@ const InstructorOSPage = () => {
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
+                          {canComplete && sch.status !== 'Live' && (
+                            <button
+                              onClick={() => handleStartSchedule(sch)}
+                              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-xs font-bold shrink-0"
+                            >
+                              Start
+                            </button>
+                          )}
+                          {sch.status === 'Live' && sch.startedAt && (
+                            <span className="px-2 py-1 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                              Live since {new Date(sch.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          )}
                           {canComplete && canAction('classes.complete') && (
                             <button
                               onClick={() => handleCompleteSchedule(sch)}
@@ -964,7 +988,7 @@ const InstructorOSPage = () => {
                               {cls.classDate ? new Date(cls.classDate).toLocaleDateString('en-IN') : '—'}
                             </td>
                             <td className="p-3 font-mono whitespace-nowrap text-slate-500">
-                              {cls.timeSlot || '—'}
+                              <span className="block">{cls.timeSlot || '—'}</span>
                             </td>
                             <td className="p-3 font-bold text-slate-800 dark:text-slate-100">
                               {cls.student?.fullName || 'Student'}
@@ -1339,15 +1363,26 @@ const InstructorOSPage = () => {
                       <div className="text-[11px] text-slate-400 truncate">{sch.remarks}</div>
                     )}
                   </div>
-                  {canAction('classes.complete') && (
-                    <button
-                      type="button"
-                      onClick={() => handleCompleteSchedule(sch)}
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shrink-0"
-                    >
-                      Mark Complete
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {sch.status !== 'Live' && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartSchedule(sch)}
+                        className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-xs font-bold shrink-0"
+                      >
+                        Start
+                      </button>
+                    )}
+                    {canAction('classes.complete') && (
+                      <button
+                        type="button"
+                        onClick={() => handleCompleteSchedule(sch)}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold shrink-0"
+                      >
+                        Mark Complete
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
