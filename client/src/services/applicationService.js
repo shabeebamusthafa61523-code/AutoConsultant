@@ -35,6 +35,16 @@ export const getStudentApplications = async (studentId) => {
   return response?.data !== undefined ? response.data : response;
 };
 
+export const getApplicationDeskData = async () => {
+  const response = await api.get('/applications/desk');
+  return response?.data !== undefined ? response.data : response;
+};
+
+export const saveApplicationDeskReview = async (payload) => {
+  const response = await api.post('/applications/desk/review', payload);
+  return response?.data !== undefined ? response.data : response;
+};
+
 export const deleteApplication = async (id) => {
   const response = await api.delete(`/applications/${id}`);
   return response?.data !== undefined ? response.data : response;

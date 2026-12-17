@@ -75,6 +75,10 @@ const updateStudentPaymentTotals = async (studentId, applicationId = null) => {
         : 9000;
     app.feeStructure.totalReceived = appTotalReceived;
     app.feeStructure.balanceDue = Math.max(0, net - appTotalReceived);
+    if (app.feeStructure.balanceDue <= 0) {
+      app.workflowFeeStatus = 'Settled – verified';
+      app.workflowFeeReview = false;
+    }
     await app.save();
   }
 };

@@ -12,11 +12,13 @@ import StudentListPage from './pages/Students/StudentListPage';
 import StudentFormPage from './pages/Students/StudentFormPage';
 import StudentDetailPage from './pages/Students/StudentDetailPage';
 import ApplicationListPage from './pages/Applications/ApplicationListPage';
+import ApplicationDeskPage from './pages/Applications/ApplicationDeskPage';
 import WorkflowControlPage from './pages/Workflow/WorkflowControlPage';
 import CalendarFollowUpPage from './pages/Calendar/CalendarFollowUpPage';
 import BatchListPage from './pages/Batches/BatchListPage';
 import BatchDetailPage from './pages/Batches/BatchDetailPage';
 import ClassListPage from './pages/Classes/ClassListPage';
+import ClassPlanningPage from './pages/Classes/ClassPlanningPage';
 import EnquiryListPage from './pages/Enquiries/EnquiryListPage';
 import PaymentListPage from './pages/Payments/PaymentListPage';
 import CourseFeeListPage from './pages/CourseFees/CourseFeeListPage';
@@ -60,7 +62,7 @@ function App() {
 
             {/* Protected Application Routes */}
             <Route path="/" element={<ProtectedRoute><HomeRoute /></ProtectedRoute>} />
-            <Route path="/instructor-os" element={<ProtectedRoute allowedRoles={['Superadmin', 'Admin', 'Instructor']}><InstructorOSPage /></ProtectedRoute>} />
+            <Route path="/instructor-os" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><InstructorOSPage /></ProtectedRoute>} />
             <Route path="/student-portal" element={<ProtectedRoute allowedRoles={['Student']}><StudentPortalPage /></ProtectedRoute>} />
 
             {/* Student & Workflow Routes */}
@@ -69,7 +71,8 @@ function App() {
             <Route path="/students/:id" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><StudentDetailPage /></ProtectedRoute>} />
             <Route path="/students/:id/edit" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><StudentFormPage /></ProtectedRoute>} />
             <Route path="/applications" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ApplicationListPage /></ProtectedRoute>} />
-            <Route path="/workflow" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><WorkflowControlPage /></ProtectedRoute>} />
+            <Route path="/application-desk" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><ApplicationDeskPage /></ProtectedRoute>} />
+            <Route path="/workflow" element={<Navigate to="/application-desk" replace />} />
             <Route path="/calendar" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><CalendarFollowUpPage /></ProtectedRoute>} />
 
             {/* Batch Routes */}
@@ -78,6 +81,7 @@ function App() {
 
             {/* Class Routes */}
             <Route path="/classes" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><ClassListPage /></ProtectedRoute>} />
+            <Route path="/class-planning" element={<ProtectedRoute allowedRoles={TRAINING_ROLES}><ClassPlanningPage /></ProtectedRoute>} />
 
             {/* Instructor Routes */}
             <Route path="/instructors" element={<ProtectedRoute allowedRoles={STAFF_ROLES}><InstructorListPage /></ProtectedRoute>} />

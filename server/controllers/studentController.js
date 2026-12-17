@@ -2033,6 +2033,19 @@ const toggleStudentCompleted = async (req, res, next) => {
     student.currentStatus = nextCompleted ? 'Completed' : 'Active';
     await student.save();
 
+    if (nextCompleted) {
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      await mongoose.model('Schedule').updateMany(
+        {
+          date: { $gte: startOfToday },
+          status: { $in: ['Requested', 'Approved', 'Planned', 'Scheduled'] },
+          students: student._id
+        },
+        { $pull: { students: student._id } }
+      ).catch(() => {});
+    }
+
     const linkedUser = await User.findOne({ studentRef: student._id });
     if (linkedUser) {
       if (nextCompleted) {

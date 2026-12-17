@@ -9,6 +9,10 @@ const {
   updateSchedule,
   deleteSchedule,
   completeSchedule,
+  getClassPlanningData,
+  startScheduleSession,
+  updateScheduleAttendance,
+  bulkCreateSchedules,
   exportClassesCSV,
   getClassById,
   createClass,
@@ -29,6 +33,12 @@ router.get('/export', exportClassesCSV);
 
 // Training progress tracker (student-level summary with fee status)
 router.get('/progress-tracker', getProgressTracker);
+
+// Class Planning 360 endpoints
+router.get('/planning', getClassPlanningData);
+router.post('/schedules/bulk', bulkCreateSchedules);
+router.post('/schedules/:id/start', startScheduleSession);
+router.patch('/schedules/:id/attendance', updateScheduleAttendance);
 
 // Daily class schedule roster endpoints
 router.route('/schedules')

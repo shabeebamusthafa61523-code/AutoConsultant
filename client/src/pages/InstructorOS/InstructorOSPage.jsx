@@ -15,6 +15,8 @@ import {
 import { createPendingCollection } from '../../services/paymentService';
 import { createExpense } from '../../services/expenseService';
 import { getVehicles } from '../../services/vehicleService';
+import { getInstructors } from '../../services/instructorService';
+import { getBatches } from '../../services/batchService';
 import {
   Users,
   CalendarCheck,
@@ -34,6 +36,8 @@ const todayISO = () => new Date().toISOString().split('T')[0];
 
 const InstructorOSPage = () => {
   const { user } = useAuth();
+  const isStaff = ['Superadmin', 'Admin', 'Manager', 'Staff'].includes(user?.role);
+
   const [activeTab, setActiveTab] = useState('students');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -43,12 +47,15 @@ const InstructorOSPage = () => {
   const [classes, setClasses] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [vehicles, setVehicles] = useState([]);
+  const [instructors, setInstructors] = useState([]);
+  const [batches, setBatches] = useState([]);
+  const [selectedInstructorId, setSelectedInstructorId] = useState('all');
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [progressFilter, setProgressFilter] = useState('all');
   const [logDate, setLogDate] = useState(todayISO());
-  const [onlyMine, setOnlyMine] = useState(true);
+  const [onlyMine, setOnlyMine] = useState(!['Superadmin', 'Admin', 'Manager', 'Staff'].includes(user?.role));
 
   // Modals
   const [selectedStudent, setSelectedStudent] = useState(null);
@@ -97,22 +104,28 @@ const InstructorOSPage = () => {
     try {
       setLoading(true);
       setError('');
-      const [stuRes, clsRes, schRes, vehRes] = await Promise.all([
+      const [stuRes, clsRes, schRes, vehRes, insRes, batRes] = await Promise.all([
         getStudents({ limit: 'all' }),
         getClasses({ all: 'true' }),
         getSchedules({ all: 'true' }).catch(() => []),
-        getVehicles({ all: 'true' }).catch(() => [])
+        getVehicles({ all: 'true' }).catch(() => []),
+        isStaff ? getInstructors({ all: 'true' }).catch(() => []) : Promise.resolve([]),
+        isStaff ? getBatches({ all: 'true' }).catch(() => []) : Promise.resolve([])
       ]);
 
       const stuList = Array.isArray(stuRes) ? stuRes : stuRes?.students || [];
       const clsList = Array.isArray(clsRes) ? clsRes : clsRes?.classes || [];
       const schList = Array.isArray(schRes) ? schRes : schRes?.schedules || [];
       const vehList = Array.isArray(vehRes) ? vehRes : vehRes?.vehicles || [];
+      const insList = Array.isArray(insRes) ? insRes : insRes?.instructors || insRes?.data || [];
+      const batList = Array.isArray(batRes) ? batRes : batRes?.batches || batRes?.data || [];
 
       setStudents(stuList);
       setClasses(clsList);
       setSchedules(schList);
       setVehicles(vehList);
+      setInstructors(insList);
+      setBatches(batList);
     } catch (err) {
       setError(err.message || 'Failed to load Instructor Class OS data');
     } finally {
@@ -124,8 +137,56 @@ const InstructorOSPage = () => {
     loadData();
   }, []);
 
-  const filteredStudents = useMemo(() => {
+  const selectedInstructor = useMemo(() => {
+    if (!isStaff || selectedInstructorId === 'all') return null;
+    return instructors.find((i) => String(i._id) === String(selectedInstructorId)) || null;
+  }, [isStaff, selectedInstructorId, instructors]);
+
+  const instructorBatchIds = useMemo(() => {
+    if (!selectedInstructor) return null;
+    const targetName = String(selectedInstructor.name || '').toLowerCase();
+    return new Set(
+      batches
+        .filter(
+          (b) =>
+            String(b.instructorRef?._id || b.instructorRef || '') === String(selectedInstructor._id) ||
+            String(b.instructor || '').toLowerCase() === targetName
+        )
+        .map((b) => String(b._id))
+    );
+  }, [selectedInstructor, batches]);
+
+  const scopedStudents = useMemo(() => {
+    if (!selectedInstructor) return students;
+    const targetName = String(selectedInstructor.name || '').toLowerCase();
+    const classStudentIds = new Set(
+      classes
+        .filter(
+          (c) =>
+            String(c.instructorRef?._id || c.instructorRef || '') === String(selectedInstructor._id) ||
+            String(c.instructor || '').toLowerCase() === targetName
+        )
+        .map((c) => String(c.student?._id || c.student || ''))
+    );
+
     return students.filter((s) => {
+      const bId = String(s.batch?._id || s.batch || '');
+      return (instructorBatchIds && instructorBatchIds.has(bId)) || classStudentIds.has(String(s._id));
+    });
+  }, [students, selectedInstructor, instructorBatchIds, classes]);
+
+  const visibleSchedules = useMemo(() => {
+    if (!selectedInstructor) return schedules;
+    const targetName = String(selectedInstructor.name || '').toLowerCase();
+    return schedules.filter(
+      (sch) =>
+        String(sch.instructorRef?._id || sch.instructorRef || '') === String(selectedInstructor._id) ||
+        String(sch.instructor || '').toLowerCase() === targetName
+    );
+  }, [schedules, selectedInstructor]);
+
+  const filteredStudents = useMemo(() => {
+    return scopedStudents.filter((s) => {
       const q = searchTerm.trim().toLowerCase();
       if (q) {
         const hay = `${s.fullName || ''} ${s.primaryMobile || ''} ${s.studentId || ''}`.toLowerCase();
@@ -135,7 +196,7 @@ const InstructorOSPage = () => {
       if (progressFilter !== 'all' && status !== progressFilter) return false;
       return true;
     });
-  }, [students, searchTerm, progressFilter]);
+  }, [scopedStudents, searchTerm, progressFilter]);
 
   const filteredLogs = useMemo(() => {
     return classes.filter((c) => {
@@ -143,14 +204,18 @@ const InstructorOSPage = () => {
         const d = c.classDate ? new Date(c.classDate).toISOString().split('T')[0] : '';
         if (d !== logDate) return false;
       }
-      if (onlyMine && user?.name) {
+      if (selectedInstructor) {
+        const sameRef = String(c.instructorRef?._id || c.instructorRef || '') === String(selectedInstructor._id);
+        const sameName = (c.instructor || '').toLowerCase() === String(selectedInstructor.name || '').toLowerCase();
+        if (!sameRef && !sameName) return false;
+      } else if (!isStaff && onlyMine && user?.name) {
         const sameRef = user.instructorRef && String(c.instructorRef?._id || c.instructorRef) === String(user.instructorRef);
         const sameName = (c.instructor || '').toLowerCase() === user.name.toLowerCase();
         if (!sameRef && !sameName) return false;
       }
       return true;
     });
-  }, [classes, logDate, onlyMine, user]);
+  }, [classes, logDate, onlyMine, user, isStaff, selectedInstructor]);
 
   const studentClasses = useMemo(() => {
     if (!selectedStudent) return [];
@@ -159,6 +224,12 @@ const InstructorOSPage = () => {
 
   const reportStats = useMemo(() => {
     const mine = classes.filter((c) => {
+      if (selectedInstructor) {
+        const sameRef = String(c.instructorRef?._id || c.instructorRef || '') === String(selectedInstructor._id);
+        const sameName = (c.instructor || '').toLowerCase() === String(selectedInstructor.name || '').toLowerCase();
+        return sameRef || sameName;
+      }
+      if (isStaff) return true;
       if (!user?.name) return true;
       const sameRef = user.instructorRef && String(c.instructorRef?._id || c.instructorRef) === String(user.instructorRef);
       const sameName = (c.instructor || '').toLowerCase() === user.name.toLowerCase();
@@ -167,8 +238,8 @@ const InstructorOSPage = () => {
     const totalKm = mine.reduce((sum, c) => sum + (Number(c.km) || 0), 0);
     const totalH = mine.reduce((sum, c) => sum + (Number(c.hPracticeCount) || 0), 0);
     const totalEq = Math.round(((totalKm / 5) + (totalH / 3)) * 10) / 10;
-    const completedStudents = students.filter((s) => s.trainingProgress?.status === 'Completed').length;
-    const testReadyStudents = students.filter((s) => s.trainingProgress?.status === 'Test Ready').length;
+    const completedStudents = scopedStudents.filter((s) => s.trainingProgress?.status === 'Completed').length;
+    const testReadyStudents = scopedStudents.filter((s) => s.trainingProgress?.status === 'Test Ready').length;
     return {
       sessions: mine.length,
       totalKm,
@@ -177,7 +248,7 @@ const InstructorOSPage = () => {
       completedStudents,
       testReadyStudents
     };
-  }, [classes, students, user]);
+  }, [classes, scopedStudents, user, isStaff, selectedInstructor]);
 
   const handleQuickClass = async (student, mode) => {
     try {
@@ -190,8 +261,8 @@ const InstructorOSPage = () => {
               hPracticeCount: 0,
               hours: 1,
               classDate: todayISO(),
-              instructorRef: user?.instructorRef || undefined,
-              instructor: user?.name || 'Instructor',
+              instructorRef: selectedInstructor?._id || user?.instructorRef || undefined,
+              instructor: selectedInstructor?.name || user?.name || 'Instructor',
               notes: 'Quick +Road (5 km) from Instructor OS'
             }
           : {
@@ -201,8 +272,8 @@ const InstructorOSPage = () => {
               hPracticeCount: 1,
               hours: 1,
               classDate: todayISO(),
-              instructorRef: user?.instructorRef || undefined,
-              instructor: user?.name || 'Instructor',
+              instructorRef: selectedInstructor?._id || user?.instructorRef || undefined,
+              instructor: selectedInstructor?.name || user?.name || 'Instructor',
               notes: 'Quick +H (1 H) from Instructor OS'
             };
       await createClass(payload);
@@ -347,10 +418,7 @@ const InstructorOSPage = () => {
 
   return (
     <MainLayout>
-      <Navbar
-        title="Instructor Class OS"
-        subtitle={`Logged in as ${user?.name || 'Instructor'} (${user?.mobile || user?.username || ''}) • 5 km = 1 Road • 3 H = 1 H • Target 25`}
-      />
+      <Navbar title={isStaff ? 'Instructor View' : 'Instructor Class OS'} />
 
       <div className="p-6 space-y-5">
         {toast && (
@@ -366,13 +434,54 @@ const InstructorOSPage = () => {
           </div>
         )}
 
+        {/* Staff Instructor Switcher */}
+        {isStaff && (
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mr-1">
+                Viewing Instructor:
+              </span>
+              <button
+                onClick={() => setSelectedInstructorId('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  selectedInstructorId === 'all'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                }`}
+              >
+                All Instructors ({instructors.length})
+              </button>
+              {instructors.map((ins) => (
+                <button
+                  key={ins._id}
+                  onClick={() => setSelectedInstructorId(String(ins._id))}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    String(selectedInstructorId) === String(ins._id)
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                  }`}
+                >
+                  {ins.name}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-3 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <span>Students: <b>{scopedStudents.length}</b></span>
+              <span>Schedules: <b>{visibleSchedules.length}</b></span>
+              <span>Sessions: <b>{reportStats.sessions}</b></span>
+              <span>Road: <b>{reportStats.totalKm} km</b></span>
+              <span>H: <b>{reportStats.totalH}</b></span>
+            </div>
+          </div>
+        )}
+
         {/* Top Tabs & Quick Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-3">
           <div className="flex items-center gap-2 overflow-x-auto">
             {[
-              { id: 'students', label: `Students (${students.length})`, icon: Users },
+              { id: 'students', label: `Students (${scopedStudents.length})`, icon: Users },
               { id: 'daily-log', label: `Daily Log (${filteredLogs.length})`, icon: CalendarCheck },
-              { id: 'class-plan', label: `Class Plan (${schedules.length})`, icon: ClipboardList },
+              { id: 'class-plan', label: `Class Plan (${visibleSchedules.length})`, icon: ClipboardList },
               { id: 'reports', label: 'Reports', icon: BarChart3 }
             ].map((tab) => {
               const Icon = tab.icon;
@@ -604,12 +713,12 @@ const InstructorOSPage = () => {
             {/* TAB 3: CLASS PLAN */}
             {activeTab === 'class-plan' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {schedules.length === 0 ? (
+                {visibleSchedules.length === 0 ? (
                   <div className="col-span-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-slate-400">
                     No scheduled class plans found. Use "+ Add Class" to log ad-hoc sessions.
                   </div>
                 ) : (
-                  schedules.map((sch) => {
+                  visibleSchedules.map((sch) => {
                     const stuNames = Array.isArray(sch.students) && sch.students.length > 0
                       ? sch.students.map((s) => s.fullName).filter(Boolean).join(', ')
                       : 'Batch Session';
