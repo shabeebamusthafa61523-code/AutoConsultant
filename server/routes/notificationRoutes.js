@@ -7,7 +7,7 @@ const {
   markAllNotificationsRead
 } = require('../controllers/notificationController');
 
-router.use(protect, authorize('Superadmin', 'Admin', 'Manager', 'Staff'));
+router.use(protect, authorize('Superadmin', 'Admin', 'Manager', 'Staff', 'Instructor'));
 
 router.get('/', getNotifications);
 router.patch('/read-all', markAllNotificationsRead);

@@ -248,17 +248,24 @@ const studentSchema = new mongoose.Schema(
       type: String,
       enum: [
         'New',
+        'Lead',
+        'Registered',
+        'Docs Pending',
+        'LL Approved',
         'Active',
         'Training',
         'Test Pending',
         'Test Scheduled',
+        'Test Passed',
         'Passed',
+        'Licence Ready',
         'Completed',
         'Retest',
         'Pending',
         'Not verified',
         'Inactive',
-        'Dropped'
+        'Dropped',
+        'Cancelled'
       ],
       default: 'Active',
       index: true

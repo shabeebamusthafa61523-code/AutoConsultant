@@ -168,6 +168,7 @@ const ClassPlanningPage = () => {
   const [completeModal, setCompleteModal] = useState(null);
   const [remindModal, setRemindModal] = useState(null);
   const [studentModal, setStudentModal] = useState(null);
+  const [detailsModal, setDetailsModal] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const showToast = (msg) => {
@@ -1229,25 +1230,6 @@ const ClassPlanningPage = () => {
                             </div>
                           )}
 
-                          {s.studentIds.length > 0 && st !== 'Scheduled' && (
-                            <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
-                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">
-                                P {counts.P}
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700">
-                                L {counts.L}
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-red-50 text-red-700">
-                                A {counts.A}
-                              </span>
-                              {counts.U > 0 && (
-                                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-500">
-                                  Unmarked {counts.U}
-                                </span>
-                              )}
-                            </div>
-                          )}
-
                           {conf.length > 0 && (
                             <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-xs space-y-0.5">
                               {conf.map((c, idx) => (
@@ -1368,6 +1350,12 @@ const ClassPlanningPage = () => {
                                 )}
                               </>
                             )}
+                            <button
+                              onClick={() => setDetailsModal(s)}
+                              className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 text-xs font-semibold"
+                            >
+                              Details
+                            </button>
                           </div>
                         </div>
                       );
@@ -2481,6 +2469,115 @@ const ClassPlanningPage = () => {
                   </>
                 );
               })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= SESSION DETAILS MODAL (TIMING & ATTENDANCE) ================= */}
+      {detailsModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDetailsModal(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 max-w-md w-full shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900 dark:text-white">Session Details</h3>
+                <p className="text-[11px] text-slate-500">
+                  {detailsModal.batchName} · {fmtDate(detailsModal.dateStr)} · {t12(detailsModal.start)} – {t12(detailsModal.end)}
+                </p>
+              </div>
+              <button onClick={() => setDetailsModal(null)} className="p-1 text-slate-500 hover:text-slate-800">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              {/* Actual Timing */}
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                <h4 className="font-bold text-slate-800 dark:text-slate-200 uppercase text-[11px]">Actual Timing</h4>
+                {detailsModal.startedAt ? (
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <span className="text-slate-400 block text-[10px]">Started</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                        {new Date(detailsModal.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block text-[10px]">Completed</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                        {detailsModal.endedAt
+                          ? new Date(detailsModal.endedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          : 'In Progress'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block text-[10px]">Duration</span>
+                      <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                        {detailsModal.endedAt
+                          ? `${Math.max(0, Math.round((new Date(detailsModal.endedAt) - new Date(detailsModal.startedAt)) / 60000))} min`
+                          : 'Live'}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-slate-500">Not started yet.</p>
+                )}
+              </div>
+
+              {/* Attendance Details */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-slate-800 dark:text-slate-200 uppercase text-[11px]">
+                    Attendance ({detailsModal.studentIds.length})
+                  </h4>
+                  {(() => {
+                    const c = attCounts(detailsModal);
+                    return (
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">P {c.P}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">L {c.L}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-700">A {c.A}</span>
+                        {c.U > 0 && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">U {c.U}</span>}
+                      </div>
+                    );
+                  })()}
+                </div>
+                {detailsModal.studentIds.length === 0 ? (
+                  <p className="text-slate-500">No students assigned to this session.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl">
+                    {detailsModal.studentIds.map((stId) => {
+                      const stu = stuMap.get(stId);
+                      const status = detailsModal.attendance?.[stId] || 'Unmarked';
+                      return (
+                        <div key={stId} className="px-3 py-2 flex items-center justify-between">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                            {stu?.fullName || stId}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              status === 'P'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : status === 'L'
+                                ? 'bg-amber-100 text-amber-700'
+                                : status === 'A'
+                                ? 'bg-red-100 text-red-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {status === 'P' ? 'Present' : status === 'L' ? 'Late' : status === 'A' ? 'Absent' : 'Unmarked'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

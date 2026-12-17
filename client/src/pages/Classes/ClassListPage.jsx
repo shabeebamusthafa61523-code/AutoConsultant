@@ -824,7 +824,7 @@ const ClassListPage = () => {
             {row.classDate ? new Date(row.classDate).toLocaleDateString() : '—'}
           </span>
           {(row.timeSlot || row.startTime) && (
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
               {row.timeSlot || `${row.startTime || ''}${row.endTime ? ` - ${row.endTime}` : ''}`}
             </span>
           )}
@@ -2776,6 +2776,48 @@ const ClassListPage = () => {
                   </span>
                 </div>
               </div>
+
+              {/* Actual Timing & Attendance (when linked to Schedule) */}
+              {(cls.scheduleRef?.startedAt || cls.scheduleRef?.endedAt || cls.scheduleRef?.attendance) && (
+                <div className="p-3.5 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-md grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <span className="text-[10px] font-bold text-indigo-500 uppercase block">Actual Started</span>
+                    <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100 mt-0.5 block">
+                      {cls.scheduleRef?.startedAt
+                        ? new Date(cls.scheduleRef.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-indigo-500 uppercase block">Actual Completed</span>
+                    <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100 mt-0.5 block">
+                      {cls.scheduleRef?.endedAt
+                        ? new Date(cls.scheduleRef.endedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-indigo-500 uppercase block">Actual Duration</span>
+                    <span className="font-mono text-xs font-extrabold text-indigo-700 dark:text-indigo-300 mt-0.5 block">
+                      {cls.scheduleRef?.startedAt && cls.scheduleRef?.endedAt
+                        ? `${Math.max(0, Math.round((new Date(cls.scheduleRef.endedAt) - new Date(cls.scheduleRef.startedAt)) / 60000))} min`
+                        : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-indigo-500 uppercase block">Attendance</span>
+                    {(() => {
+                      const att = cls.scheduleRef?.attendance?.[String(stu._id || cls.student)];
+                      const label = att === 'P' ? 'Present' : att === 'L' ? 'Late' : att === 'A' ? 'Absent' : 'Recorded';
+                      return (
+                        <span className="text-xs font-bold text-slate-800 dark:text-slate-100 mt-0.5 block">
+                          {label}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
 
               {/* Metrics & Equivalent Classes Breakdown Banner */}
               <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-md flex items-center justify-between gap-3 font-mono">
