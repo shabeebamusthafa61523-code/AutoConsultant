@@ -24,7 +24,8 @@ import {
   Briefcase,
   FileText,
   Home,
-  Wallet
+  Wallet,
+  ClipboardCheck
 } from 'lucide-react';
 
 const Sidebar = () => {
@@ -51,6 +52,7 @@ const Sidebar = () => {
             title: 'INSTRUCTOR CLASS OS',
             items: [
               { label: 'Instructor Class OS', path: '/', icon: GraduationCap },
+              { label: 'Class Planning 360', path: '/class-planning', icon: CalendarCheck },
               { label: 'Class Register', path: '/classes?tab=ledger', icon: CalendarCheck },
               { label: 'Vehicles', path: '/vehicles', icon: Car }
             ]
@@ -63,7 +65,7 @@ const Sidebar = () => {
         { label: 'Dashboard', path: '/', icon: LayoutDashboard },
         { label: 'Students', path: '/students', icon: Users },
         { label: 'Applications', path: '/applications', icon: Layers },
-        { label: 'Workflow Control', path: '/workflow', icon: GitPullRequest },
+        { label: 'Application Desk', path: '/application-desk', icon: ClipboardCheck },
         { label: 'Calendar / Follow-Up', path: '/calendar', icon: CalendarCheck },
         { label: 'Enquiries', path: '/enquiries', icon: HelpCircle }
       ]
@@ -83,9 +85,10 @@ const Sidebar = () => {
       title: 'TRAINING & FLEET',
       items: [
         { label: 'Batches', path: '/batches', icon: Layers },
+        { label: 'Class Planning 360', path: '/class-planning', icon: CalendarCheck },
         { label: 'Class Register', path: '/classes?tab=ledger', icon: CalendarCheck },
-        { label: 'Class Timetable', path: '/classes?tab=schedules', icon: Clock },
         { label: 'Instructors', path: '/instructors', icon: GraduationCap },
+        { label: 'Instructor View', path: '/instructor-os', icon: Users },
         { label: 'Vehicles', path: '/vehicles', icon: Car }
       ]
     },

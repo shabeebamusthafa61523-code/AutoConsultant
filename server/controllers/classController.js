@@ -603,7 +603,21 @@ const getSchedules = async (req, res, next) => {
 // @route   POST /api/classes/schedules
 const createSchedule = async (req, res, next) => {
   try {
-    const { batch, date, timeSlot, classType, instructor, instructorRef, vehicleNo, vehicleRef, students, remarks } = req.body;
+    const {
+      batch,
+      date,
+      timeSlot,
+      startTime,
+      endTime,
+      section,
+      classType,
+      instructor,
+      instructorRef,
+      vehicleNo,
+      vehicleRef,
+      students,
+      remarks
+    } = req.body;
 
     if (!batch) {
       res.status(400);
@@ -619,6 +633,9 @@ const createSchedule = async (req, res, next) => {
       date: new Date(date),
       day: new Date(date).toLocaleDateString('en-US', { weekday: 'long' }),
       timeSlot: timeSlot || '07:00 AM - 08:30 AM',
+      startTime: startTime || '',
+      endTime: endTime || '',
+      section: section || 'General',
       classType: classType || 'Road & H',
       instructor: instructor || 'Jasim',
       instructorRef: instructorRef || null,
@@ -711,18 +728,96 @@ const completeSchedule = async (req, res, next) => {
       res.status(404);
       throw new Error('Schedule session not found');
     }
+    if (schedule.status === 'Completed') {
+      res.status(400);
+      throw new Error('This class session is already completed.');
+    }
 
-    const { km = 10, hours = 1, attendedStudentIds, notes = '' } = req.body;
-    const attendees = Array.isArray(attendedStudentIds)
-      ? attendedStudentIds
-      : schedule.students.map((s) => s._id);
+    const {
+      km = 10,
+      hours = 1,
+      attendedStudentIds,
+      notes = '',
+      kmStart = null,
+      kmEnd = null,
+      summary = '',
+      attendance = null,
+      studentNotes = null
+    } = req.body;
 
+    const kmNumStart = kmStart !== null && kmStart !== '' ? Number(kmStart) : null;
+    const kmNumEnd = kmEnd !== null && kmEnd !== '' ? Number(kmEnd) : null;
+    if (kmNumStart !== null && kmNumEnd !== null && kmNumEnd < kmNumStart) {
+      res.status(400);
+      throw new Error('Odometer end km cannot be less than start km.');
+    }
+
+    const computedKm =
+      kmNumStart !== null && kmNumEnd !== null && kmNumEnd >= kmNumStart
+        ? kmNumEnd - kmNumStart
+        : Number(km) || 10;
+
+    if (attendance && typeof attendance === 'object') {
+      schedule.attendance = attendance;
+    }
+    if (studentNotes && typeof studentNotes === 'object') {
+      schedule.studentNotes = studentNotes;
+    }
+    if (kmNumStart !== null) schedule.kmStart = kmNumStart;
+    if (kmNumEnd !== null) schedule.kmEnd = kmNumEnd;
+    if (summary) schedule.summary = summary;
+    if (!schedule.startedAt) schedule.startedAt = new Date();
+    schedule.endedAt = new Date();
     schedule.status = 'Completed';
     await schedule.save();
+
+    if (schedule.vehicleRef && kmNumEnd !== null) {
+      await Vehicle.findByIdAndUpdate(schedule.vehicleRef, {
+        $max: { currentOdometer: kmNumEnd }
+      }).catch(() => {});
+    }
+
+    const attMap =
+      attendance && typeof attendance === 'object'
+        ? attendance
+        : schedule.attendance instanceof Map
+        ? Object.fromEntries(schedule.attendance)
+        : schedule.attendance || {};
+
+    const attendees = Array.isArray(attendedStudentIds)
+      ? attendedStudentIds
+      : schedule.students
+          .map((s) => s._id)
+          .filter((sid) => {
+            const mark = attMap[String(sid)];
+            return !mark || mark === 'P' || mark === 'L';
+          });
+
+    // Record Absent entries for students explicitly marked 'A'
+    for (const stuObj of schedule.students) {
+      const sid = String(stuObj._id);
+      if (attMap[sid] === 'A') {
+        await Attendance.create({
+          student: stuObj._id,
+          batch: schedule.batch,
+          schedule: schedule._id,
+          date: schedule.date,
+          status: 'Absent',
+          classType: schedule.classType,
+          instructor: schedule.instructor,
+          remarks: summary || notes || 'Absent for scheduled session'
+        });
+      }
+    }
 
     // Create individual class and attendance records for attending students
     const createdClassRecords = [];
     for (const studentId of attendees) {
+      const sidStr = String(studentId);
+      const stuNote =
+        (studentNotes && studentNotes[sidStr]) ||
+        (schedule.studentNotes instanceof Map ? schedule.studentNotes.get(sidStr) : '') ||
+        '';
       const cls = await Class.create({
         student: studentId,
         batch: schedule.batch,
@@ -734,10 +829,10 @@ const completeSchedule = async (req, res, next) => {
         vehicleNo: schedule.vehicleNo || 'KL-10-AB-5265',
         vehicleRef: schedule.vehicleRef,
         trainingType: schedule.classType || 'Practical Driving',
-        km: Number(km) || 10,
+        km: computedKm,
         hours: Number(hours) || 1,
         status: 'Completed',
-        notes: notes || `Session from ${schedule.timeSlot}`,
+        notes: stuNote || summary || notes || `Session from ${schedule.timeSlot}`,
         createdBy: req.user?._id || null
       });
 
@@ -747,10 +842,10 @@ const completeSchedule = async (req, res, next) => {
         batch: schedule.batch,
         schedule: schedule._id,
         date: schedule.date,
-        status: 'Present',
+        status: attMap[sidStr] === 'L' ? 'Late' : 'Present',
         classType: schedule.classType,
         instructor: schedule.instructor,
-        remarks: notes || 'Completed scheduled session'
+        remarks: stuNote || summary || notes || 'Completed scheduled session'
       });
 
       // Sync student training progress
@@ -759,7 +854,7 @@ const completeSchedule = async (req, res, next) => {
         studentId,
         category: 'class',
         title: 'Class Session Completed',
-        message: `Completed ${schedule.classType || 'Road & H'} on ${new Date(schedule.date).toLocaleDateString('en-IN')} (${schedule.timeSlot}) • ${Number(km) || 10} km.`,
+        message: `Completed ${schedule.classType || 'Road & H'} on ${new Date(schedule.date).toLocaleDateString('en-IN')} (${schedule.timeSlot}) • ${computedKm} km.`,
         link: '/?tab=classes',
         actorName: req.user?.name || schedule.instructor || 'Instructor'
       });
@@ -1232,6 +1327,149 @@ const deleteClass = async (req, res, next) => {
   }
 };
 
+// @desc    Get all Class Planning 360 data (schedules, batches, instructors, vehicles, students, recent classes)
+// @route   GET /api/classes/planning
+const getClassPlanningData = async (req, res, next) => {
+  try {
+    const scheduleQuery = {};
+    if (req.user?.role === 'Instructor' && req.user.instructorRef) {
+      scheduleQuery.instructorRef = req.user.instructorRef;
+    }
+
+    const [schedules, batches, instructors, vehicles, students, classes] = await Promise.all([
+      Schedule.find(scheduleQuery)
+        .populate('batch', 'name batchNumber startTime endTime session')
+        .populate('instructorRef', 'name mobile')
+        .populate('vehicleRef', 'vehicleNumber model vehicleType currentOdometer')
+        .sort({ date: 1, startTime: 1 })
+        .lean(),
+      Batch.find({ status: { $ne: 'Inactive' } })
+        .select('batchNumber name startTime endTime session courseLicenceType vehicleType maxStudents instructor instructorRef vehicleNo vehicleRef status')
+        .sort({ name: 1 })
+        .lean(),
+      Instructor.find({ isDeleted: { $ne: true } })
+        .select('name mobile designation status')
+        .sort({ name: 1 })
+        .lean(),
+      Vehicle.find({ isDeleted: { $ne: true } })
+        .select('vehicleNumber model vehicleType currentOdometer status')
+        .sort({ vehicleNumber: 1 })
+        .lean(),
+      Student.find({ isDeleted: { $ne: true } })
+        .select('studentId fullName primaryMobile alternateMobile batch coursePackage currentStatus courseCompleted workflowStage trainingProgress totalFee paidAmount')
+        .sort({ fullName: 1 })
+        .lean(),
+      Class.find({ isVoid: { $ne: true } })
+        .select('student batch scheduleRef classDate timeSlot instructor instructorRef vehicleNo vehicleRef trainingType km hours hCount status notes')
+        .sort({ classDate: -1 })
+        .limit(1500)
+        .lean()
+    ]);
+
+    res.json({
+      success: true,
+      data: { schedules, batches, instructors, vehicles, students, classes }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Start a scheduled class session (sets Live + startedAt + readinessConfirmed)
+// @route   POST /api/classes/schedules/:id/start
+const startScheduleSession = async (req, res, next) => {
+  try {
+    const schedule = await Schedule.findById(req.params.id);
+    if (!schedule) {
+      res.status(404);
+      throw new Error('Schedule session not found');
+    }
+
+    schedule.status = 'Live';
+    schedule.startedAt = new Date();
+    schedule.readinessConfirmed = true;
+    await schedule.save();
+
+    res.json({
+      success: true,
+      message: 'Class session started.',
+      data: schedule
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Update live attendance & per-student progress notes on a schedule session
+// @route   PATCH /api/classes/schedules/:id/attendance
+const updateScheduleAttendance = async (req, res, next) => {
+  try {
+    const schedule = await Schedule.findById(req.params.id);
+    if (!schedule) {
+      res.status(404);
+      throw new Error('Schedule session not found');
+    }
+
+    const { attendance, studentNotes } = req.body;
+    if (attendance && typeof attendance === 'object') {
+      schedule.attendance = attendance;
+    }
+    if (studentNotes && typeof studentNotes === 'object') {
+      schedule.studentNotes = studentNotes;
+    }
+    await schedule.save();
+
+    res.json({
+      success: true,
+      message: 'Attendance updated.',
+      data: schedule
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Bulk create schedule sessions (for Auto-plan week & repeat scheduling)
+// @route   POST /api/classes/schedules/bulk
+const bulkCreateSchedules = async (req, res, next) => {
+  try {
+    const { sessions } = req.body;
+    if (!Array.isArray(sessions) || sessions.length === 0) {
+      res.status(400);
+      throw new Error('No sessions provided for bulk creation.');
+    }
+
+    const created = await Schedule.insertMany(
+      sessions.map((s) => ({
+        batch: s.batch,
+        date: new Date(s.date),
+        day: s.day || new Date(s.date).toLocaleDateString('en-US', { weekday: 'short' }),
+        timeSlot: s.timeSlot,
+        startTime: s.startTime || '',
+        endTime: s.endTime || '',
+        classType: s.classType || 'Road & H',
+        instructor: s.instructor || 'Unassigned',
+        instructorRef: s.instructorRef || null,
+        vehicleNo: s.vehicleNo || '',
+        vehicleRef: s.vehicleRef || null,
+        section: s.section || 'General',
+        students: Array.isArray(s.students) ? s.students : [],
+        status: s.status || 'Scheduled',
+        remarks: s.remarks || '',
+        planningStatus: s.planningStatus || ''
+      }))
+    );
+
+    res.status(201).json({
+      success: true,
+      message: `Created ${created.length} class session(s).`,
+      data: created
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getClasses,
   getClassStats,
@@ -1241,6 +1479,10 @@ module.exports = {
   updateSchedule,
   deleteSchedule,
   completeSchedule,
+  getClassPlanningData,
+  startScheduleSession,
+  updateScheduleAttendance,
+  bulkCreateSchedules,
   exportClassesCSV,
   getClassById,
   createClass,

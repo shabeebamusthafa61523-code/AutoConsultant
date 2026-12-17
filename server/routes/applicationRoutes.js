@@ -8,12 +8,17 @@ const {
   updateApplicationStage,
   updateNextAction,
   getStudentApplications,
+  getApplicationDeskData,
+  saveApplicationDeskReview,
   deleteApplication
 } = require('../controllers/applicationController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
 router.use(protect);
 router.use(authorize('Superadmin', 'Admin', 'Manager', 'Staff'));
+
+router.get('/desk', getApplicationDeskData);
+router.post('/desk/review', saveApplicationDeskReview);
 
 router.route('/')
   .get(getApplications)

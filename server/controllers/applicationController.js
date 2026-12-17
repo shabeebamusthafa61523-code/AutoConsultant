@@ -634,6 +634,467 @@ const getStudentApplications = async (req, res, next) => {
   }
 };
 
+// @desc    Get Application Desk workspace data (all non-deleted students & applications)
+// @route   GET /api/applications/desk
+const getApplicationDeskData = async (req, res, next) => {
+  try {
+    const [students, applications] = await Promise.all([
+      Student.find({ isDeleted: { $ne: true } })
+        .select(
+          'studentId fullName primaryMobile alternateMobile email coursePackage vehicleType licenceCategory licenceServiceType ' +
+          'category currentStatus workflowStage workflowStageCode workflowVerification workflowReason ' +
+          'workflowResult workflowNextAction workflowFeeReview workflowFeeStatus workflowReviewNote ' +
+          'workflowReviewedAt llTestDate finalTestDate testDate testDetails learnerLicence drivingLicence ' +
+          'nextAction followUpDate totalFee paidAmount directoryFee directoryPaid directoryBalance ' +
+          'flags notes legacySource source batch'
+        )
+        .populate('batch', 'name')
+        .sort({ fullName: 1 })
+        .lean(),
+      Application.find()
+        .select(
+          'applicationId student studentId serviceType licenceType vehicleClass coursePackage ' +
+          'applicationDate lifecycleStatus workflowStage workflowStageCode workflowVerification ' +
+          'workflowReason workflowResult workflowNextAction workflowFeeReview workflowFeeStatus ' +
+          'workflowReviewNote workflowReviewedAt learnerLicence drivingTest licence feeStructure ' +
+          'nextAction nextActionDueDate flags source financeSource openingPaid notes legacySource'
+        )
+        .sort({ applicationDate: -1 })
+        .lean()
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        students,
+        applications
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const DESK_STAGES = [
+  'New Application',
+  'Waiting for LL Slot Booking',
+  'LL Slot Booked',
+  'LL Passed / Failed',
+  'Final Test Date Waiting',
+  'Final Test Slot Booked',
+  'Passed',
+  'Failed and Retest',
+  'Fee Management',
+  'Completed',
+  'Post Licence Training'
+];
+
+const DESK_PENDING = 'Verification Pending';
+const DESK_ARCHIVED = 'Archived / Removed';
+const DESK_CONTACT = 'Contact only / No application';
+const DESK_ALL_STAGES = [...DESK_STAGES, DESK_PENDING, DESK_ARCHIVED, DESK_CONTACT];
+
+const toVehicleClassEnum = (val = '') => {
+  const s = String(val).trim().toLowerCase();
+  if (s === '4 wheeler' || s === 'lmv') return '4 Wheeler';
+  if (s === '2 wheeler' || s === 'mcwg' || s === 'mcwog') return '2 Wheeler';
+  if (s === 'both' || s.includes('lmv') && s.includes('mcw')) return 'Both';
+  if (s === '3 wheeler') return '3 Wheeler';
+  if (s === 'heavy') return 'Heavy';
+  return '4 Wheeler';
+};
+
+const toServiceTypeEnum = (val = '') => {
+  const s = String(val).trim().toLowerCase();
+  if (s.includes('fresh') || s.includes('new driving')) return 'Fresh Licence';
+  if (s.includes('additional')) return 'Additional Class';
+  if (s.includes('endorse')) return 'Endorsement';
+  if (s.includes('renew')) return 'Renewal';
+  if (s.includes('badge')) return 'Badge';
+  if (s.includes('duplicate')) return 'Duplicate Licence';
+  if (s.includes('retest')) return 'Retest';
+  return 'Other';
+};
+
+const toLifecycleStatus = (stage, fallback = 'Registered') => {
+  const map = {
+    'New Application': 'Registered',
+    'Waiting for LL Slot Booking': 'Documents Pending',
+    'LL Slot Booked': 'LL Processing',
+    'LL Passed / Failed': 'LL Processing',
+    'Final Test Date Waiting': 'LL Approved',
+    'Final Test Slot Booked': 'Test Scheduled',
+    'Passed': 'Test Passed',
+    'Failed and Retest': 'Retest',
+    'Completed': 'Completed',
+    'Post Licence Training': 'Training',
+    'Archived / Removed': 'Cancelled',
+    'Verification Pending': 'On Hold'
+  };
+  return map[stage] || fallback;
+};
+
+// @desc    Save Application Desk review (updates student, application, or creates linked application)
+// @route   POST /api/applications/desk/review
+const saveApplicationDeskReview = async (req, res, next) => {
+  try {
+    const {
+      studentMongoId,
+      applicationMongoId,
+      name,
+      mobile,
+      course,
+      service,
+      stage,
+      result,
+      feeStatus,
+      llDate,
+      llIssue,
+      llExpiry,
+      finalDate,
+      nextAction,
+      nextDate,
+      reviewNote,
+      confirmed,
+      createApp
+    } = req.body;
+
+    if (!studentMongoId || !mongoose.Types.ObjectId.isValid(studentMongoId)) {
+      res.status(400);
+      throw new Error('Valid student reference is required.');
+    }
+
+    const studentDoc = await Student.findById(studentMongoId);
+    if (!studentDoc) {
+      res.status(404);
+      throw new Error('Student not found.');
+    }
+
+    const trimmedName = String(name || '').trim();
+    if (!trimmedName) {
+      res.status(400);
+      throw new Error('Name is required.');
+    }
+
+    const cleanMobile = String(mobile || '').trim().replace(/[\s()-]/g, '');
+    const selectedStage = DESK_ALL_STAGES.includes(stage) ? stage : DESK_PENDING;
+    const isConfirmed = Boolean(confirmed);
+    const trimmedNote = String(reviewNote || '').trim();
+    const trimmedResult = String(result || '').trim() || 'Not recorded';
+
+    let appDoc = null;
+    if (applicationMongoId && mongoose.Types.ObjectId.isValid(applicationMongoId)) {
+      appDoc = await Application.findById(applicationMongoId);
+      if (!appDoc) {
+        res.status(404);
+        throw new Error('Linked application not found.');
+      }
+    }
+
+    if (appDoc && selectedStage === DESK_CONTACT) {
+      res.status(400);
+      throw new Error('A linked application exists. Use an appropriate workflow stage or archive after verification.');
+    }
+
+    if (isConfirmed) {
+      if (selectedStage === DESK_PENDING) {
+        res.status(400);
+        throw new Error('Select one of the 11 stages, Contact only, or Archived before confirming.');
+      }
+      if (!trimmedNote) {
+        res.status(400);
+        throw new Error('Verification evidence / remarks is required.');
+      }
+      if (selectedStage !== DESK_ARCHIVED && selectedStage !== DESK_CONTACT && /^candidate\b/i.test(trimmedName)) {
+        res.status(400);
+        throw new Error('Candidate identity must be resolved before confirming an active stage.');
+      }
+      if (selectedStage === 'LL Slot Booked' && !llDate) {
+        res.status(400);
+        throw new Error('Confirmed LL slot date is required for LL Slot Booked.');
+      }
+      if (selectedStage === 'Final Test Slot Booked' && !finalDate) {
+        res.status(400);
+        throw new Error('Confirmed final test slot date is required for Final Test Slot Booked.');
+      }
+      if (selectedStage === 'LL Passed / Failed' && !/^LL (Passed|Failed)\b/i.test(trimmedResult)) {
+        res.status(400);
+        throw new Error('Specify LL Passed or LL Failed in Test result.');
+      }
+      if (selectedStage === 'Completed' && !['Settled – verified', 'Not applicable'].includes(feeStatus)) {
+        res.status(400);
+        throw new Error('For Completed, verify fee settlement or mark Not applicable.');
+      }
+      if (selectedStage === 'Failed and Retest' && !String(nextAction || '').trim()) {
+        res.status(400);
+        throw new Error('Retest next action is required for Failed and Retest.');
+      }
+    }
+
+    if (createApp) {
+      if (appDoc) {
+        res.status(400);
+        throw new Error('Record already has a linked application.');
+      }
+      if (
+        selectedStage === DESK_PENDING ||
+        selectedStage === DESK_ARCHIVED ||
+        selectedStage === DESK_CONTACT ||
+        /^candidate\b/i.test(trimmedName)
+      ) {
+        res.status(400);
+        throw new Error('Resolve identity and select a valid application stage before creating an application.');
+      }
+      if (!isConfirmed) {
+        res.status(400);
+        throw new Error('Confirm review and provide evidence before creating an application.');
+      }
+    }
+
+    const beforeSnapshot = {
+      studentStage: studentDoc.workflowStage || DESK_PENDING,
+      studentVerification: studentDoc.workflowVerification || '',
+      appStage: appDoc ? (appDoc.workflowStage || DESK_PENDING) : null
+    };
+
+    const existingAppsCount = await Application.countDocuments({ student: studentDoc._id });
+    const singleOrNoLink = !appDoc || existingAppsCount <= 1;
+
+    const prevLlDate = studentDoc.llTestDate ? studentDoc.llTestDate.toISOString().slice(0, 10) : '';
+    const prevFinalDate = studentDoc.finalTestDate ? studentDoc.finalTestDate.toISOString().slice(0, 10) : '';
+
+    // Update Student Master
+    studentDoc.fullName = trimmedName;
+    if (cleanMobile) {
+      studentDoc.primaryMobile = cleanMobile;
+    }
+    if (!studentDoc.learnerLicence) studentDoc.learnerLicence = {};
+    studentDoc.learnerLicence.issueDate = llIssue ? new Date(llIssue) : undefined;
+    studentDoc.learnerLicence.expiryDate = llExpiry ? new Date(llExpiry) : undefined;
+
+    if (singleOrNoLink) {
+      if (course && String(course).trim()) {
+        studentDoc.coursePackage = String(course).trim();
+        studentDoc.vehicleType = String(course).trim();
+      }
+      if (service && String(service).trim()) {
+        studentDoc.licenceServiceType = String(service).trim();
+      }
+      studentDoc.llTestDate = llDate ? new Date(llDate) : undefined;
+      studentDoc.finalTestDate = finalDate ? new Date(finalDate) : undefined;
+      studentDoc.testDate = finalDate ? new Date(finalDate) : undefined;
+      if (!studentDoc.testDetails) studentDoc.testDetails = {};
+      studentDoc.testDetails.testDate = finalDate ? new Date(finalDate) : undefined;
+    }
+
+    const stageCodeIdx = DESK_STAGES.indexOf(selectedStage);
+    const stageCode = stageCodeIdx >= 0 ? stageCodeIdx + 1 : null;
+    const verificationText = isConfirmed ? 'Verified' : 'Pending verification';
+    const reasonText = isConfirmed
+      ? 'Office review confirmed'
+      : 'Office review saved; confirmation pending';
+    const feeReviewFlag =
+      ['Pending collection', 'Reconciliation required'].includes(feeStatus) ||
+      (selectedStage === 'Fee Management' && feeStatus !== 'Settled – verified');
+    const now = new Date();
+
+    // Create linked application if requested
+    let createdNewApp = false;
+    if (createApp && !appDoc) {
+      const newAppId = await generateApplicationId();
+      appDoc = new Application({
+        applicationId: newAppId,
+        student: studentDoc._id,
+        studentId: studentDoc.studentId,
+        serviceType: toServiceTypeEnum(service),
+        vehicleClass: toVehicleClassEnum(course),
+        coursePackage: String(course || '').trim() || studentDoc.coursePackage || 'LMV+MCWG (Fresh Licence)',
+        applicationDate: now,
+        lifecycleStatus: toLifecycleStatus(selectedStage, 'Registered'),
+        source: 'Application Desk – office confirmed',
+        financeSource: 'Not supplied – verify before posting',
+        flags: ['Created from existing profile; financial figures not supplied'],
+        feeStructure: {
+          packageFee: Number(studentDoc.totalFee ?? 9000),
+          rtoServiceFee: 0,
+          retestFee: 0,
+          otherCharges: 0,
+          discount: 0,
+          netPayable: Number(studentDoc.totalFee ?? 9000),
+          totalReceived: Number(studentDoc.paidAmount ?? 0),
+          balanceDue: Math.max(0, Number(studentDoc.totalFee ?? 9000) - Number(studentDoc.paidAmount ?? 0))
+        },
+        createdBy: req.user?._id || null
+      });
+      createdNewApp = true;
+    }
+
+    if (appDoc) {
+      appDoc.workflowStage = selectedStage;
+      appDoc.workflowStageCode = stageCode;
+      appDoc.workflowVerification = verificationText;
+      appDoc.workflowReason = reasonText;
+      appDoc.workflowResult = trimmedResult;
+      appDoc.workflowNextAction = String(nextAction || '').trim();
+      appDoc.workflowFeeStatus = feeStatus || '';
+      appDoc.workflowFeeReview = feeReviewFlag;
+      appDoc.workflowReviewNote = trimmedNote;
+      appDoc.workflowReviewedAt = now;
+      appDoc.workflowReviewedBy = req.user?._id || null;
+
+      if (String(nextAction || '').trim()) {
+        appDoc.nextAction = String(nextAction).trim();
+      }
+      if (nextDate) {
+        appDoc.nextActionDueDate = new Date(nextDate);
+      }
+      if (course && String(course).trim()) {
+        appDoc.coursePackage = String(course).trim();
+        appDoc.vehicleClass = toVehicleClassEnum(course);
+      }
+      if (service && String(service).trim()) {
+        appDoc.serviceType = toServiceTypeEnum(service);
+      }
+      if (!appDoc.learnerLicence) appDoc.learnerLicence = {};
+      appDoc.learnerLicence.llTestDate = llDate ? new Date(llDate) : undefined;
+      if (!appDoc.drivingTest) appDoc.drivingTest = {};
+      appDoc.drivingTest.drivingTestDate = finalDate ? new Date(finalDate) : undefined;
+      appDoc.lifecycleStatus = toLifecycleStatus(selectedStage, appDoc.lifecycleStatus);
+
+      await appDoc.save();
+
+      // Aggregate Student workflow fields across all linked applications
+      const allStudentApps = await Application.find({ student: studentDoc._id }).lean();
+      const distinctStages = [...new Set(allStudentApps.map((a) => (DESK_ALL_STAGES.includes(a.workflowStage) ? a.workflowStage : DESK_PENDING)))];
+
+      if (distinctStages.length === 1) {
+        const aggStage = distinctStages[0];
+        const aggCodeIdx = DESK_STAGES.indexOf(aggStage);
+        studentDoc.workflowStage = aggStage;
+        studentDoc.workflowStageCode = aggCodeIdx >= 0 ? aggCodeIdx + 1 : null;
+        const allVerified = allStudentApps.every(
+          (a) => a.workflowVerification === 'Verified' && DESK_ALL_STAGES.includes(a.workflowStage) && a.workflowStage !== DESK_PENDING
+        );
+        studentDoc.workflowVerification = allVerified ? 'Verified' : 'Pending verification';
+        studentDoc.workflowReason = 'Derived from linked application workflow(s)';
+        if (allStudentApps.length === 1) {
+          studentDoc.workflowResult = allStudentApps[0].workflowResult || 'Not recorded';
+          studentDoc.workflowNextAction = allStudentApps[0].workflowNextAction || '';
+          studentDoc.workflowFeeReview = Boolean(allStudentApps[0].workflowFeeReview);
+          studentDoc.workflowFeeStatus = allStudentApps[0].workflowFeeStatus || '';
+          studentDoc.workflowReviewNote = allStudentApps[0].workflowReviewNote || '';
+          studentDoc.workflowReviewedAt = allStudentApps[0].workflowReviewedAt || now;
+          studentDoc.workflowReviewedBy = req.user?._id || null;
+        }
+      } else {
+        studentDoc.workflowStage = DESK_PENDING;
+        studentDoc.workflowStageCode = null;
+        studentDoc.workflowVerification = 'Pending verification';
+        studentDoc.workflowReason = 'Multiple linked applications have different stages; review individually';
+      }
+    } else {
+      // Profile-only student review
+      studentDoc.workflowStage = selectedStage;
+      studentDoc.workflowStageCode = stageCode;
+      studentDoc.workflowVerification = verificationText;
+      studentDoc.workflowReason = reasonText;
+      studentDoc.workflowResult = trimmedResult;
+      studentDoc.workflowNextAction = String(nextAction || '').trim();
+      studentDoc.workflowFeeStatus = feeStatus || '';
+      studentDoc.workflowFeeReview = feeReviewFlag;
+      studentDoc.workflowReviewNote = trimmedNote;
+      studentDoc.workflowReviewedAt = now;
+      studentDoc.workflowReviewedBy = req.user?._id || null;
+      if (String(nextAction || '').trim()) {
+        studentDoc.nextAction = String(nextAction).trim();
+      }
+      if (nextDate) {
+        studentDoc.followUpDate = new Date(nextDate);
+      }
+    }
+
+    await studentDoc.save();
+
+    // Notify student if LL date or Final test date was newly set or changed
+    if (llDate && llDate !== prevLlDate) {
+      await notifyStudent({
+        studentId: studentDoc._id,
+        category: 'test',
+        title: 'LL Test Date Updated',
+        message: `Your Learner's Licence (LL) test date has been updated to ${llDate}.`,
+        link: '/?tab=learn',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+    if (finalDate && finalDate !== prevFinalDate) {
+      await notifyStudent({
+        studentId: studentDoc._id,
+        category: 'test',
+        title: 'Final Driving Test Date Updated',
+        message: `Your RTO Final Driving Test date has been updated to ${finalDate}.`,
+        link: '/?tab=home',
+        actorName: req.user?.name || 'Office Staff'
+      });
+    }
+
+    await AuditLog.logAction({
+      user: req.user,
+      action: createdNewApp ? 'Application Created (Desk)' : 'Application Desk Review',
+      entity: appDoc ? 'Application' : 'Student',
+      entityId: appDoc ? appDoc.applicationId : studentDoc.studentId,
+      details: {
+        studentId: studentDoc.studentId,
+        applicationId: appDoc?.applicationId || null,
+        before: beforeSnapshot,
+        after: {
+          stage: selectedStage,
+          verification: verificationText,
+          reviewNote: trimmedNote
+        }
+      },
+      req
+    });
+
+    const updatedStudent = await Student.findById(studentDoc._id)
+      .select(
+        'studentId fullName primaryMobile alternateMobile email coursePackage vehicleType licenceCategory licenceServiceType ' +
+        'category currentStatus workflowStage workflowStageCode workflowVerification workflowReason ' +
+        'workflowResult workflowNextAction workflowFeeReview workflowFeeStatus workflowReviewNote ' +
+        'workflowReviewedAt llTestDate finalTestDate testDate testDetails learnerLicence drivingLicence ' +
+        'nextAction followUpDate totalFee paidAmount directoryFee directoryPaid directoryBalance ' +
+        'flags notes legacySource source batch'
+      )
+      .populate('batch', 'batchName')
+      .lean();
+
+    const updatedApp = appDoc
+      ? await Application.findById(appDoc._id)
+          .select(
+            'applicationId student studentId serviceType licenceType vehicleClass coursePackage ' +
+            'applicationDate lifecycleStatus workflowStage workflowStageCode workflowVerification ' +
+            'workflowReason workflowResult workflowNextAction workflowFeeReview workflowFeeStatus ' +
+            'workflowReviewNote workflowReviewedAt learnerLicence drivingTest licence feeStructure ' +
+            'nextAction nextActionDueDate flags source financeSource openingPaid notes legacySource'
+          )
+          .lean()
+      : null;
+
+    res.json({
+      success: true,
+      message: createdNewApp
+        ? `Created application ${appDoc.applicationId} and saved review.`
+        : 'Application Desk review saved.',
+      data: {
+        student: updatedStudent,
+        application: updatedApp,
+        createdNewApp
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // @desc    Delete application
 // @route   DELETE /api/applications/:id
 const deleteApplication = async (req, res, next) => {
@@ -681,5 +1142,7 @@ module.exports = {
   updateApplicationStage,
   updateNextAction,
   getStudentApplications,
+  getApplicationDeskData,
+  saveApplicationDeskReview,
   deleteApplication
 };

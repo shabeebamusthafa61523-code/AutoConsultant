@@ -28,6 +28,14 @@ export const deleteSchedule = (id) => API.delete(`/classes/schedules/${id}`);
 
 export const completeSchedule = (id, data = {}) => API.post(`/classes/schedules/${id}/complete`, data);
 
+export const getClassPlanningData = () => API.get('/classes/planning');
+
+export const startScheduleSession = (id) => API.post(`/classes/schedules/${id}/start`);
+
+export const updateScheduleAttendance = (id, data) => API.patch(`/classes/schedules/${id}/attendance`, data);
+
+export const bulkCreateSchedules = (sessions) => API.post('/classes/schedules/bulk', { sessions });
+
 export const exportClassesCSV = async (params = {}) => {
   const blob = await API.get('/classes/export', {
     params,

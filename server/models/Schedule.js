@@ -22,9 +22,19 @@ const scheduleSchema = new mongoose.Schema(
       trim: true,
       default: '07:00 AM - 08:30 AM'
     },
+    startTime: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    endTime: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     classType: {
       type: String,
-      enum: ['Road', 'H-Track', 'Road & H', 'Highway Drive', 'Theory / Rules', 'Simulator', 'Bike Training'],
+      trim: true,
       default: 'Road & H'
     },
     instructor: {
@@ -59,10 +69,28 @@ const scheduleSchema = new mongoose.Schema(
     ],
     status: {
       type: String,
-      enum: ['Requested', 'Approved', 'Planned', 'Scheduled', 'Done', 'Completed', 'Cancelled', 'Rescheduled'],
+      enum: ['Requested', 'Approved', 'Planned', 'Scheduled', 'Live', 'Done', 'Completed', 'Cancelled', 'Rescheduled'],
       default: 'Scheduled',
       index: true
     },
+    attendance: {
+      type: Map,
+      of: String,
+      default: {}
+    },
+    studentNotes: {
+      type: Map,
+      of: String,
+      default: {}
+    },
+    startedAt: { type: Date, default: null },
+    endedAt: { type: Date, default: null },
+    kmStart: { type: Number, default: null },
+    kmEnd: { type: Number, default: null },
+    summary: { type: String, trim: true, default: '' },
+    cancelReason: { type: String, trim: true, default: '' },
+    readinessConfirmed: { type: Boolean, default: false },
+    planningStatus: { type: String, trim: true, default: '' },
     remarks: {
       type: String,
       trim: true
