@@ -25,12 +25,13 @@ import {
   FileText,
   Home,
   Wallet,
-  ClipboardCheck
+  ClipboardCheck,
+  Shield
 } from 'lucide-react';
 
 const Sidebar = () => {
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const { user, logout } = useAuth();
+  const { user, logout, canPage } = useAuth();
 
   const navSections =
     user?.role === 'Student'
@@ -51,9 +52,9 @@ const Sidebar = () => {
           {
             title: 'INSTRUCTOR CLASS OS',
             items: [
-              { label: 'Instructor Class OS', path: '/', icon: GraduationCap },
-              { label: 'Class Planning 360', path: '/class-planning', icon: CalendarCheck },
-              { label: 'Class Register', path: '/classes?tab=ledger', icon: CalendarCheck },
+              { label: 'Instructor Class OS', path: '/', icon: GraduationCap, pageKey: 'instructor_os' },
+              { label: 'Class Planning 360', path: '/class-planning', icon: CalendarCheck, pageKey: 'classes' },
+              { label: 'Class Register', path: '/classes?tab=ledger', icon: CalendarCheck, pageKey: 'classes' },
               { label: 'Vehicles', path: '/vehicles', icon: Car }
             ]
           }
@@ -62,33 +63,33 @@ const Sidebar = () => {
     {
       title: 'MAIN NAVIGATION',
       items: [
-        { label: 'Dashboard', path: '/', icon: LayoutDashboard },
-        { label: 'Students', path: '/students', icon: Users },
-        { label: 'Applications', path: '/applications', icon: Layers },
-        { label: 'Application Desk', path: '/application-desk', icon: ClipboardCheck },
-        { label: 'Calendar / Follow-Up', path: '/calendar', icon: CalendarCheck },
+        { label: 'Dashboard', path: '/', icon: LayoutDashboard, pageKey: 'dashboard' },
+        { label: 'Students', path: '/students', icon: Users, pageKey: 'students' },
+        { label: 'Applications', path: '/applications', icon: Layers, pageKey: 'applications' },
+        { label: 'Application Desk', path: '/application-desk', icon: ClipboardCheck, pageKey: 'application_desk' },
+        { label: 'Calendar / Follow-Up', path: '/calendar', icon: CalendarCheck, pageKey: 'calendar' },
         { label: 'Enquiries', path: '/enquiries', icon: HelpCircle }
       ]
     },
     {
       title: 'FINANCIALS & LEDGER',
       items: [
-        { label: 'Payment & Receipts', path: '/payments', icon: CreditCard },
-        { label: 'Student Ledger', path: '/student-ledger', icon: BookOpen },
-        { label: 'Daily Collection', path: '/daily-collection', icon: CalendarCheck },
+        { label: 'Payment & Receipts', path: '/payments', icon: CreditCard, pageKey: 'payments' },
+        { label: 'Student Ledger', path: '/student-ledger', icon: BookOpen, pageKey: 'payments' },
+        { label: 'Daily Collection', path: '/daily-collection', icon: CalendarCheck, pageKey: 'payments' },
         { label: 'Expenses', path: '/expenses', icon: TrendingDown },
-        { label: 'Refund / Credit / Debit Notes', path: '/refund-notes', icon: Receipt },
+        { label: 'Refund / Credit / Debit Notes', path: '/refund-notes', icon: Receipt, pageKey: 'payments' },
         { label: 'Services', path: '/services', icon: Briefcase }
       ]
     },
     {
       title: 'TRAINING & FLEET',
       items: [
-        { label: 'Batches', path: '/batches', icon: Layers },
-        { label: 'Class Planning 360', path: '/class-planning', icon: CalendarCheck },
-        { label: 'Class Register', path: '/classes?tab=ledger', icon: CalendarCheck },
+        { label: 'Batches', path: '/batches', icon: Layers, pageKey: 'classes' },
+        { label: 'Class Planning 360', path: '/class-planning', icon: CalendarCheck, pageKey: 'classes' },
+        { label: 'Class Register', path: '/classes?tab=ledger', icon: CalendarCheck, pageKey: 'classes' },
         { label: 'Instructors', path: '/instructors', icon: GraduationCap },
-        { label: 'Instructor View', path: '/instructor-os', icon: Users },
+        { label: 'Instructor View', path: '/instructor-os', icon: Users, pageKey: 'instructor_os' },
         { label: 'Vehicles', path: '/vehicles', icon: Car }
       ]
     },
@@ -96,14 +97,24 @@ const Sidebar = () => {
       title: 'RECORDS & ADMIN',
       items: [
         { label: 'Student Documents', path: '/student-documents', icon: FileCheck },
-        { label: 'Reports', path: '/reports', icon: FileText },
+        { label: 'Reports', path: '/reports', icon: FileText, pageKey: 'reports' },
         { label: 'Complaints', path: '/complaints', icon: AlertCircle },
         ...(user?.role === 'Superadmin' || user?.role === 'Admin'
-          ? [{ label: 'Users', path: '/users', icon: UserCheck }]
+          ? [{ label: 'Users', path: '/users', icon: UserCheck, pageKey: 'users' }]
+          : []),
+        ...(user?.role === 'Superadmin'
+          ? [{ label: 'Permissions', path: '/permissions', icon: Shield }]
           : [])
       ]
     }
   ];
+
+  const visibleSections = navSections
+    .map((sec) => ({
+      ...sec,
+      items: sec.items.filter((item) => !item.pageKey || canPage(item.pageKey)),
+    }))
+    .filter((sec) => sec.items.length > 0);
 
   return (
     <aside
@@ -131,7 +142,7 @@ const Sidebar = () => {
 
       {/* Categorized Navigation Menu - Hidden Scrollbar */}
       <nav className="flex-1 p-3 space-y-4 overflow-y-auto no-scrollbar min-h-0">
-        {navSections.map((section, idx) => (
+        {visibleSections.map((section, idx) => (
           <div key={idx} className="space-y-1">
             {!isCollapsed ? (
               <h4 className="px-3.5 pt-2 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">

@@ -8,6 +8,7 @@ const Attendance = require('../models/Attendance');
 const Application = require('../models/Application');
 const AuditLog = require('../models/AuditLog');
 const notifyStudent = require('../utils/notifyStudent');
+const notifyInstructor = require('../utils/notifyInstructor');
 
 // Helper function to sync student training progress after any class creation, update, or deletion
 // Implements the BENZ AutoConsultant OS R&D formula:
@@ -23,8 +24,9 @@ const syncStudentTrainingProgress = async (studentId) => {
 
     const classes = await Class.find({
       student: studentId,
-      status: { $ne: 'Cancelled' },
-      state: { $ne: 'Voided' }
+      isVoid: { $ne: true },
+      state: { $ne: 'Voided' },
+      $or: [{ status: 'Completed' }, { status: { $exists: false } }, { status: null }]
     });
 
     let totalKm = 0;
@@ -661,6 +663,20 @@ const createSchedule = async (req, res, next) => {
       });
     }
 
+    if (populated.instructorRef || populated.instructor) {
+      const stuNames = (populated.students || []).map((s) => s.fullName).filter(Boolean).join(', ') || 'Batch Session';
+      await notifyInstructor({
+        instructorRef: populated.instructorRef || null,
+        instructorName: populated.instructor || '',
+        category: 'class',
+        title: 'New Class Assigned',
+        message: `${stuNames} — ${populated.classType || 'Road & H'} on ${new Date(populated.date).toLocaleDateString('en-IN')} (${populated.timeSlot}).`,
+        link: '/?tab=class-plan',
+        actorName: req.user?.name || 'Office Staff',
+        refId: populated._id
+      });
+    }
+
     res.status(201).json(populated);
   } catch (error) {
     next(error);
@@ -696,6 +712,20 @@ const updateSchedule = async (req, res, next) => {
           actorName: req.user?.name || 'Office Staff'
         });
       }
+    }
+
+    if ((req.body.status === 'Approved' || req.body.status === 'Scheduled' || req.body.instructorRef || req.body.instructor) && (schedule.instructorRef || schedule.instructor)) {
+      const stuNames = (schedule.students || []).map((s) => s.fullName).filter(Boolean).join(', ') || 'Batch Session';
+      await notifyInstructor({
+        instructorRef: schedule.instructorRef || null,
+        instructorName: schedule.instructor || '',
+        category: 'class',
+        title: 'Class Assigned / Updated',
+        message: `${stuNames} — ${schedule.classType || 'Road & H'} on ${new Date(schedule.date).toLocaleDateString('en-IN')} (${schedule.timeSlot}).`,
+        link: '/?tab=class-plan',
+        actorName: req.user?.name || 'Office Staff',
+        refId: schedule._id
+      });
     }
 
     res.json(schedule);
@@ -1356,7 +1386,7 @@ const getClassPlanningData = async (req, res, next) => {
         .sort({ vehicleNumber: 1 })
         .lean(),
       Student.find({ isDeleted: { $ne: true } })
-        .select('studentId fullName primaryMobile alternateMobile batch coursePackage currentStatus courseCompleted workflowStage trainingProgress totalFee paidAmount')
+        .select('studentId fullName primaryMobile alternateMobile batch assignedInstructor coursePackage currentStatus courseCompleted workflowStage trainingProgress totalFee paidAmount')
         .sort({ fullName: 1 })
         .lean(),
       Class.find({ isVoid: { $ne: true } })

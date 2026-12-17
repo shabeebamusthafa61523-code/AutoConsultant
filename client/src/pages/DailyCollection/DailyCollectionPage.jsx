@@ -196,12 +196,17 @@ const DailyCollectionPage = () => {
       )
     },
     {
-      header: 'Recorded By',
+      header: 'Reported By',
       accessor: 'recordedBy',
       cell: (row) => (
-        <span className="text-slate-600 dark:text-slate-400 text-xs">
-          {row.recordedBy?.name || 'Staff'}
-        </span>
+        <div className="text-xs">
+          <span className="font-semibold text-slate-700 dark:text-slate-200 block">
+            {row.recordedBy?.name || row.receivedBy || 'Staff'}
+          </span>
+          {row.recordedBy?.role && (
+            <span className="text-[10px] text-slate-400">{row.recordedBy.role}</span>
+          )}
+        </div>
       )
     },
     {

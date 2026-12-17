@@ -23,9 +23,11 @@ import {
   getStudentLogin,
   provisionStudentLogin,
   updateStudentLoginPassword,
-  toggleStudentCompleted
+  toggleStudentCompleted,
+  assignStudentInstructor
 } from '../../services/studentService';
-import { createClass } from '../../services/classService';
+import { getInstructors } from '../../services/instructorService';
+import { createClass, createSchedule } from '../../services/classService';
 import { createPayment } from '../../services/paymentService';
 import {
   createApplication,
@@ -79,12 +81,13 @@ import {
 const StudentDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, canAction } = useAuth();
   const canManageLogin = ['Superadmin', 'Admin'].includes(user?.role);
 
   const [details, setDetails] = useState(null);
   const [batches, setBatches] = useState([]);
   const [instructors, setInstructors] = useState([]);
+  const [instructorMasterList, setInstructorMasterList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -103,6 +106,8 @@ const StudentDetailPage = () => {
   const [classSubmitting, setClassSubmitting] = useState(false);
   const [classFormData, setClassFormData] = useState({
     classDate: new Date().toISOString().split('T')[0],
+    timeSlot: '07:00 AM - 08:30 AM',
+    status: 'Completed',
     instructor: '',
     vehicleNo: 'KL-10-AB-5265',
     trainingType: 'Road Training',
@@ -191,14 +196,16 @@ const StudentDetailPage = () => {
     try {
       setLoading(true);
       setError(null);
-      const [res, batchRes, userRes] = await Promise.all([
+      const [res, batchRes, userRes, insRes] = await Promise.all([
         getStudentDetails(id),
         getBatches(),
-        getUsers()
+        getUsers(),
+        getInstructors({ all: 'true' }).catch(() => [])
       ]);
 
       setDetails(res);
       setBatches(batchRes || []);
+      setInstructorMasterList(Array.isArray(insRes) ? insRes : insRes?.instructors || insRes?.data || []);
 
       const eligibleInstructors = (userRes || []).filter(u => u.role !== 'Superadmin');
       setInstructors(eligibleInstructors);
@@ -281,6 +288,15 @@ const StudentDetailPage = () => {
     }
   };
 
+  const handleAssignInstructor = async (instructorId) => {
+    try {
+      await assignStudentInstructor(id, instructorId);
+      await fetchDetails();
+    } catch (err) {
+      alert(err.message || 'Failed to assign instructor');
+    }
+  };
+
   const handleToggleCompleted = async () => {
     try {
       setLoginLoading(true);
@@ -317,15 +333,33 @@ const StudentDetailPage = () => {
       const kmEndNum = classFormData.kmEnd ? Number(classFormData.kmEnd) : 0;
       const kmDiff = (kmEndNum > kmStartNum) ? (kmEndNum - kmStartNum) : Number(classFormData.km || 0);
 
-      await createClass({
-        ...classFormData,
-        student: id,
-        kmStart: kmStartNum,
-        kmEnd: kmEndNum,
-        km: kmDiff,
-        hPracticeCount: Number(classFormData.hPracticeCount || 0),
-        hours: Number(classFormData.hours) || 1
-      });
+      if (classFormData.status === 'Scheduled') {
+        const matchedIns = instructorMasterList.find(
+          (ins) => ins.name?.toLowerCase() === (classFormData.instructor || '').toLowerCase()
+        );
+        await createSchedule({
+          batch: student?.batch?._id || student?.batch || undefined,
+          date: classFormData.classDate,
+          timeSlot: classFormData.timeSlot || '07:00 AM - 08:30 AM',
+          classType: classFormData.trainingType,
+          instructor: classFormData.instructor || 'Instructor',
+          instructorRef: matchedIns?._id || null,
+          vehicleNo: classFormData.vehicleNo || '',
+          students: [id],
+          remarks: classFormData.notes || '',
+          status: 'Scheduled'
+        });
+      } else {
+        await createClass({
+          ...classFormData,
+          student: id,
+          kmStart: kmStartNum,
+          kmEnd: kmEndNum,
+          km: kmDiff,
+          hPracticeCount: Number(classFormData.hPracticeCount || 0),
+          hours: Number(classFormData.hours) || 1
+        });
+      }
       setClassModalOpen(false);
       fetchDetails();
     } catch (err) {
@@ -627,12 +661,14 @@ const StudentDetailPage = () => {
             >
               <Plus size={15} /> + Record Class
             </button>
-            <button
-              onClick={() => setPaymentModalOpen(true)}
-              className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 font-bold text-xs rounded-md transition flex items-center gap-1.5 border border-emerald-200 dark:border-emerald-800"
-            >
-              <Plus size={15} /> + Record Payment
-            </button>
+            {canAction('payments.record') && (
+              <button
+                onClick={() => setPaymentModalOpen(true)}
+                className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 font-bold text-xs rounded-md transition flex items-center gap-1.5 border border-emerald-200 dark:border-emerald-800"
+              >
+                <Plus size={15} /> + Record Payment
+              </button>
+            )}
             <button
               onClick={handleOpenClassSlip}
               disabled={classSlipLoading}
@@ -666,12 +702,14 @@ const StudentDetailPage = () => {
             >
               <ArrowRightLeft size={15} /> Transfer Batch
             </button>
-            <button
-              onClick={() => navigate(`/students/${student._id}/edit`)}
-              className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 font-bold text-xs rounded-md transition flex items-center gap-1.5"
-            >
-              <Edit size={15} /> Edit Student
-            </button>
+            {canAction('students.edit') && (
+              <button
+                onClick={() => navigate(`/students/${student._id}/edit`)}
+                className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 font-bold text-xs rounded-md transition flex items-center gap-1.5"
+              >
+                <Edit size={15} /> Edit Student
+              </button>
+            )}
           </div>
         </div>
 
@@ -746,7 +784,24 @@ const StudentDetailPage = () => {
             {/* Financial Summary & Status Selector */}
             <div className="flex flex-wrap items-center gap-3 shrink-0">
             {/* Quick Status Picker */}
-            <div className="flex items-center gap-3 self-end lg:self-center">
+            <div className="flex flex-wrap items-center gap-3 self-end lg:self-center">
+              {['Superadmin', 'Admin', 'Manager', 'Staff'].includes(user?.role) && canAction('students.assign_instructor') && (
+                <div>
+                  <label className="block text-[10px] text-slate-400 font-bold uppercase mb-0.5">Assigned Instructor</label>
+                  <select
+                    value={student.assignedInstructor?._id || student.assignedInstructor || ''}
+                    onChange={(e) => handleAssignInstructor(e.target.value)}
+                    className="px-3 py-1.5 text-xs font-bold rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">— Via Batch —</option>
+                    {instructorMasterList.map((ins) => (
+                      <option key={ins._id} value={ins._id}>
+                        {ins.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-[10px] text-slate-400 font-bold uppercase mb-0.5">Application Status</label>
                 <select
@@ -1525,11 +1580,18 @@ const StudentDetailPage = () => {
               <DataTable
                 columns={[
                   {
-                    header: 'Date',
+                    header: 'Date & Timing',
                     cell: (row) => (
-                      <span className="text-xs font-mono font-semibold text-slate-800 dark:text-slate-200">
-                        {row.classDate ? new Date(row.classDate).toLocaleDateString() : '—'}
-                      </span>
+                      <div className="text-xs font-mono">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                          {row.classDate ? new Date(row.classDate).toLocaleDateString() : '—'}
+                        </span>
+                        {(row.timeSlot || row.startTime) && (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {row.timeSlot || `${row.startTime || ''}${row.endTime ? ` - ${row.endTime}` : ''}`}
+                          </span>
+                        )}
+                      </div>
                     )
                   },
                   {
@@ -2057,6 +2119,29 @@ const StudentDetailPage = () => {
       {/* 1. ADD CLASS MODAL */}
       <Modal isOpen={classModalOpen} onClose={() => setClassModalOpen(false)} title={`Record Training Class: ${student.fullName}`}>
         <form onSubmit={handleCreateClass} className="space-y-4 text-slate-800 dark:text-slate-100">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold mb-1">Class Status</label>
+              <select
+                value={classFormData.status || 'Completed'}
+                onChange={(e) => setClassFormData({ ...classFormData, status: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 rounded-md text-xs font-semibold"
+              >
+                <option value="Completed">Completed (Log to History)</option>
+                <option value="Scheduled">Scheduled (Assign to Class Plan)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Time Slot</label>
+              <input
+                type="text"
+                value={classFormData.timeSlot || ''}
+                onChange={(e) => setClassFormData({ ...classFormData, timeSlot: e.target.value })}
+                placeholder="e.g. 07:00 AM - 08:30 AM"
+                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 rounded-md text-xs"
+              />
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold mb-1">Class Date *</label>

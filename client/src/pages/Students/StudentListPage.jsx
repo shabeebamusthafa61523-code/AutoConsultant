@@ -13,6 +13,7 @@ import AddServiceModal from '../../components/AddServiceModal';
 import Pagination from '../../components/Pagination';
 import Badge from '../../components/Badge';
 import BulkIntakeTab from './BulkIntakeTab';
+import { useAuth } from '../../context/AuthContext';
 import { getStudents, deleteStudent, transferStudentBatch, addStudentService, toggleStudentCompleted } from '../../services/studentService';
 import { getBatches } from '../../services/batchService';
 import {
@@ -30,7 +31,8 @@ import {
   Users,
   Download,
   PlusCircle,
-  CheckCircle2
+  CheckCircle2,
+  Shield
 } from 'lucide-react';
 
 const StudentListPage = () => {
@@ -38,6 +40,7 @@ const StudentListPage = () => {
   const [activeTab, setActiveTab] = useState('directory'); // 'directory' | 'bulk'
   const [students, setStudents] = useState([]);
   const [batches, setBatches] = useState([]);
+  const { user, canAction } = useAuth();
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -470,80 +473,92 @@ const StudentListPage = () => {
       className: 'text-right',
       cell: (row) => (
         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-          <button
-            onClick={async (e) => {
-              e.stopPropagation();
-              try {
-                await toggleStudentCompleted(row._id);
-                fetchStudentsData(pagination.page);
-              } catch (err) {
-                alert(err.message || 'Failed to update completed status');
+          {canAction('students.complete') && (
+            <button
+              onClick={async (e) => {
+                e.stopPropagation();
+                try {
+                  await toggleStudentCompleted(row._id);
+                  fetchStudentsData(pagination.page);
+                } catch (err) {
+                  alert(err.message || 'Failed to update completed status');
+                }
+              }}
+              title={
+                row.courseCompleted || row.currentStatus === 'Completed'
+                  ? 'Course Completed (Login Blocked & Number Reusable) — Click to reopen'
+                  : 'Mark Course Completed (Blocks Login & Frees Mobile Number)'
               }
-            }}
-            title={
-              row.courseCompleted || row.currentStatus === 'Completed'
-                ? 'Course Completed (Login Blocked & Number Reusable) — Click to reopen'
-                : 'Mark Course Completed (Blocks Login & Frees Mobile Number)'
-            }
-            className={`px-2 py-1 rounded text-[10px] font-bold border transition inline-flex items-center gap-1 ${
-              row.courseCompleted || row.currentStatus === 'Completed'
-                ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
-                : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
-            }`}
-          >
-            <CheckCircle2 size={12} />
-            <span>{row.courseCompleted || row.currentStatus === 'Completed' ? 'Completed' : 'Complete'}</span>
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              navigate(`/students/${row._id}`);
-            }}
-            title="View Full Profile"
-            className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded transition"
-          >
-            <Eye size={16} />
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              navigate(`/students/${row._id}/edit`);
-            }}
-            title="Edit Student"
-            className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 rounded transition"
-          >
-            <Edit size={16} />
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setAddServiceTarget(row);
-            }}
-            title="Add Extra Service (+Fee)"
-            className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 rounded transition"
-          >
-            <PlusCircle size={16} />
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setTransferTarget(row);
-            }}
-            title="Transfer Batch"
-            className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 rounded transition"
-          >
-            <ArrowRightLeft size={16} />
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setDeleteTarget(row);
-            }}
-            title="Delete Student"
-            className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded transition"
-          >
-            <Trash2 size={16} />
-          </button>
+              className={`px-2 py-1 rounded text-[10px] font-bold border transition inline-flex items-center gap-1 ${
+                row.courseCompleted || row.currentStatus === 'Completed'
+                  ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+              }`}
+            >
+              <CheckCircle2 size={12} />
+              <span>{row.courseCompleted || row.currentStatus === 'Completed' ? 'Completed' : 'Complete'}</span>
+            </button>
+          )}
+          {canAction('students.view') && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                navigate(`/students/${row._id}`);
+              }}
+              title="View Full Profile"
+              className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded transition"
+            >
+              <Eye size={16} />
+            </button>
+          )}
+          {canAction('students.edit') && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                navigate(`/students/${row._id}/edit`);
+              }}
+              title="Edit Student"
+              className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 rounded transition"
+            >
+              <Edit size={16} />
+            </button>
+          )}
+          {canAction('students.add_service') && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setAddServiceTarget(row);
+              }}
+              title="Add Extra Service (+Fee)"
+              className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 rounded transition"
+            >
+              <PlusCircle size={16} />
+            </button>
+          )}
+          {canAction('students.transfer_batch') && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setTransferTarget(row);
+              }}
+              title="Transfer Batch"
+              className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 rounded transition"
+            >
+              <ArrowRightLeft size={16} />
+            </button>
+          )}
+          {canAction('students.delete') && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setDeleteTarget(row);
+              }}
+              title="Delete Student"
+              className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded transition"
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
         </div>
       )
     }
@@ -632,20 +647,34 @@ const StudentListPage = () => {
                     <Download size={16} />
                     <span>Export Directory (26 Fields)</span>
                   </button>
-                  <button
-                    onClick={() => setActiveTab('bulk')}
-                    className="px-3.5 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 font-bold text-xs rounded-md transition flex items-center gap-1.5 border border-slate-300 dark:border-slate-600 shadow-xs"
-                  >
-                    <FileSpreadsheet size={16} className="text-emerald-600 dark:text-emerald-400" />
-                    <span>Bulk Intake</span>
-                  </button>
-                  <Link
-                    to="/students/add"
-                    className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-md transition flex items-center justify-center gap-1.5 shadow-sm"
-                  >
-                    <Plus size={16} />
-                    Add Student
-                  </Link>
+                  {user?.role === 'Superadmin' && (
+                    <Link
+                      to="/permissions"
+                      className="px-3 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 font-bold text-xs rounded-md transition flex items-center gap-1.5 border border-slate-300 dark:border-slate-600 shadow-xs"
+                      title="Configure Role Permissions"
+                    >
+                      <Shield size={15} className="text-red-600 dark:text-red-400" />
+                      <span>Permissions</span>
+                    </Link>
+                  )}
+                  {canAction('students.bulk_intake') && (
+                    <button
+                      onClick={() => setActiveTab('bulk')}
+                      className="px-3.5 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 font-bold text-xs rounded-md transition flex items-center gap-1.5 border border-slate-300 dark:border-slate-600 shadow-xs"
+                    >
+                      <FileSpreadsheet size={16} className="text-emerald-600 dark:text-emerald-400" />
+                      <span>Bulk Intake</span>
+                    </button>
+                  )}
+                  {canAction('students.create') && (
+                    <Link
+                      to="/students/add"
+                      className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-md transition flex items-center justify-center gap-1.5 shadow-sm"
+                    >
+                      <Plus size={16} />
+                      Add Student
+                    </Link>
+                  )}
                 </div>
               </div>
 
@@ -747,13 +776,15 @@ const StudentListPage = () => {
                       <FileSpreadsheet size={16} className="text-emerald-600" />
                       Bulk Intake
                     </button>
-                    <Link
-                      to="/students/add"
-                      className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-md transition inline-flex items-center gap-1.5"
-                    >
-                      <Plus size={16} />
-                      + Add Student
-                    </Link>
+                    {canAction('students.create') && (
+                      <Link
+                        to="/students/add"
+                        className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-md transition inline-flex items-center gap-1.5"
+                      >
+                        <Plus size={16} />
+                        + Add Student
+                      </Link>
+                    )}
                   </div>
                 }
               />

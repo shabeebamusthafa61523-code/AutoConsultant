@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { loginUser as loginService } from '../services/userService';
+import { getMyPermissions } from '../services/permissionService';
 
 const AuthContext = createContext();
 
@@ -37,11 +38,67 @@ export const AuthProvider = ({ children }) => {
     window.location.href = '/login';
   };
 
+  const [permissions, setPermissions] = useState(null);
+
+  const refreshPermissions = useCallback(async () => {
+    if (!user?.token) {
+      setPermissions(null);
+      return null;
+    }
+    try {
+      const data = await getMyPermissions();
+      setPermissions(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }, [user?.token]);
+
+  useEffect(() => {
+    refreshPermissions();
+  }, [refreshPermissions]);
+
+  const canPage = useCallback(
+    (pageKey, fallback = true) => {
+      if (!pageKey) return true;
+      if (user?.role === 'Superadmin') return true;
+      if (!permissions?.pages || typeof permissions.pages[pageKey] !== 'boolean') {
+        return fallback;
+      }
+      return permissions.pages[pageKey];
+    },
+    [user?.role, permissions]
+  );
+
+  const canAction = useCallback(
+    (actionKey, fallback = true) => {
+      if (!actionKey) return true;
+      if (user?.role === 'Superadmin') return true;
+      if (!permissions?.actions || typeof permissions.actions[actionKey] !== 'boolean') {
+        return fallback;
+      }
+      return permissions.actions[actionKey];
+    },
+    [user?.role, permissions]
+  );
+
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading, isAuthenticated: Boolean(user?.token) }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        login,
+        logout,
+        loading,
+        isAuthenticated: Boolean(user?.token),
+        permissions,
+        refreshPermissions,
+        canPage,
+        canAction,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
 };
 
-export const useAuth = () => useContext(AuthContext);
+export const useAuth = () => useContext(AuthContext) || {};

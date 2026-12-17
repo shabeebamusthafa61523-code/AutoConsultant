@@ -48,7 +48,8 @@ const Navbar = ({ title }) => {
 
   const isOfficeStaff = STAFF_ROLES.includes(user?.role);
   const isStudentUser = user?.role === 'Student';
-  const showNotifications = isOfficeStaff || isStudentUser;
+  const isInstructorUser = user?.role === 'Instructor';
+  const showNotifications = isOfficeStaff || isStudentUser || isInstructorUser;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -296,7 +297,9 @@ const Navbar = ({ title }) => {
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       {isStudentUser
                         ? 'Classes, fees, LL/Test updates & office notices'
-                        : 'Student & Instructor requests and actions'}
+                        : isInstructorUser
+                          ? 'Assigned classes & student updates'
+                          : 'Student & Instructor requests and actions'}
                     </p>
                   </div>
                   {unreadCount > 0 && (

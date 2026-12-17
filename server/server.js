@@ -72,6 +72,7 @@ app.use('/api/migration', migrationRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/student-portal', studentPortalRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/permissions', require('./routes/permissionRoutes'));
 
 // Centralized Error Handler
 app.use(errorHandler);

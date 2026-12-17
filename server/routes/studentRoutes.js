@@ -19,7 +19,8 @@ const {
   getStudentLogin,
   provisionStudentLogin,
   updateStudentLoginPassword,
-  toggleStudentCompleted
+  toggleStudentCompleted,
+  assignStudentInstructor
 } = require('../controllers/studentController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
@@ -44,6 +45,7 @@ router.patch('/:id/login/password', authorize('Superadmin', 'Admin'), updateStud
 // Status, Batch Transfer & Add Service
 router.patch('/:id/status', updateStudentStatus);
 router.patch('/:id/toggle-completed', authorize('Superadmin', 'Admin', 'Manager', 'Staff'), toggleStudentCompleted);
+router.patch('/:id/assign-instructor', authorize('Superadmin', 'Admin', 'Manager', 'Staff'), assignStudentInstructor);
 router.post('/:id/batch-transfer', transferStudentBatch);
 router.post('/:id/add-service', addStudentService);
 

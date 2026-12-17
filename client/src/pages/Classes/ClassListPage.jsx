@@ -193,6 +193,7 @@ const ClassListPage = () => {
     vehicleRef: '',
     vehicleNo: '',
     trainingType: 'Practical Driving',
+    status: 'Completed',
     km: 10,
     hours: 1,
     bikeClassCount: 0,
@@ -525,6 +526,7 @@ const ClassListPage = () => {
       vehicleRef: defaultVehicle?._id || '',
       vehicleNo: defaultVehicle?.vehicleNumber || 'KL-10-AB-5265',
       trainingType: 'Practical Driving',
+      status: 'Completed',
       km: 10,
       hours: 1,
       bikeClassCount: 0,
@@ -591,6 +593,21 @@ const ClassListPage = () => {
 
       if (editingClass) {
         await updateClass(editingClass._id, payload);
+      } else if (formData.status === 'Scheduled') {
+        await createSchedule({
+          batch: formData.batch || undefined,
+          date: formData.classDate,
+          timeSlot: formData.timeSlot,
+          classType: formData.trainingType,
+          instructor: formData.instructor || 'Instructor',
+          instructorRef: formData.instructorRef || null,
+          vehicleNo: formData.vehicleNo || '',
+          vehicleRef: formData.vehicleRef || null,
+          students: [formData.student],
+          remarks: formData.notes || '',
+          status: 'Scheduled'
+        });
+        fetchSchedulesData();
       } else {
         await createClass(payload);
       }
@@ -800,11 +817,18 @@ const ClassListPage = () => {
       )
     },
     {
-      header: 'Date',
+      header: 'Date & Timing',
       cell: (row) => (
-        <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 font-mono">
-          {row.classDate ? new Date(row.classDate).toLocaleDateString() : '—'}
-        </span>
+        <div className="text-xs font-mono">
+          <span className="font-semibold text-slate-700 dark:text-slate-300 block">
+            {row.classDate ? new Date(row.classDate).toLocaleDateString() : '—'}
+          </span>
+          {(row.timeSlot || row.startTime) && (
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {row.timeSlot || `${row.startTime || ''}${row.endTime ? ` - ${row.endTime}` : ''}`}
+            </span>
+          )}
+        </div>
       )
     },
     {
@@ -2077,6 +2101,22 @@ const ClassListPage = () => {
               />
             </div>
           </div>
+
+          {!editingClass && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Class Status
+              </label>
+              <select
+                value={formData.status || 'Completed'}
+                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-md text-xs font-semibold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+              >
+                <option value="Completed">Completed (Log to Training Ledger &amp; History)</option>
+                <option value="Scheduled">Scheduled (Assign to Instructor Class Plan)</option>
+              </select>
+            </div>
+          )}
 
           {/* Time Slot & Training Type */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
