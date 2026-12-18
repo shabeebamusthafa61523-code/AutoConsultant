@@ -26,7 +26,6 @@ import {
 
 const LIFECYCLE_STATUSES = [
   'ALL',
-  'Lead',
   'Registered',
   'Documents Pending',
   'LL Processing',
