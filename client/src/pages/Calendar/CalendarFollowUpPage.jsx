@@ -67,6 +67,12 @@ const CalendarFollowUpPage = () => {
 
   // Selected Date Full Details Drawer
   const [viewingDateDetails, setViewingDateDetails] = useState(null);
+  const [showAllEvents, setShowAllEvents] = useState(false);
+  const [showAllModalEvents, setShowAllModalEvents] = useState(false);
+
+  useEffect(() => {
+    setShowAllModalEvents(false);
+  }, [viewingDateDetails]);
 
   // Edit / Action Modal
   const [actionStudent, setActionStudent] = useState(null);
@@ -551,9 +557,9 @@ const CalendarFollowUpPage = () => {
                       )}
                     </div>
 
-                    {/* Cell Body: Detailed Badges for EVERY Saved Item on this Date */}
+                    {/* Cell Body: Detailed Badges (capped at 5 + More) */}
                     <div className="space-y-1 my-1 overflow-hidden flex-1">
-                      {dayEvents.map((ev) => (
+                      {dayEvents.slice(0, 5).map((ev) => (
                         <div
                           key={ev.id}
                           className={`text-[10px] font-bold leading-tight p-1 rounded-md border truncate transition ${ev.badgeColor}`}
@@ -573,6 +579,11 @@ const CalendarFollowUpPage = () => {
                           )}
                         </div>
                       ))}
+                      {dayEvents.length > 5 && (
+                        <div className="text-[10px] font-black text-red-600 dark:text-red-400 px-1">
+                          + {dayEvents.length - 5} more
+                        </div>
+                      )}
                     </div>
 
                     {/* Bottom Indicator if Cell Has Events */}
@@ -672,7 +683,7 @@ const CalendarFollowUpPage = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
-                    {filteredEventsList.map((ev) => (
+                    {(showAllEvents ? filteredEventsList : filteredEventsList.slice(0, 5)).map((ev) => (
                       <tr
                         key={ev.id}
                         className="hover:bg-slate-50/80 dark:hover:bg-slate-700/40 transition"
@@ -755,6 +766,20 @@ const CalendarFollowUpPage = () => {
                     ))}
                   </tbody>
                 </table>
+                {filteredEventsList.length > 5 && (
+                  <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/60">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Showing {showAllEvents ? filteredEventsList.length : 5} of {filteredEventsList.length} items
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllEvents((prev) => !prev)}
+                      className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition"
+                    >
+                      {showAllEvents ? 'Show Less' : `+ More (${filteredEventsList.length - 5})`}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -775,7 +800,10 @@ const CalendarFollowUpPage = () => {
                   </p>
                 </div>
                 <button
-                  onClick={() => setViewingDateDetails(null)}
+                  onClick={() => {
+                    setViewingDateDetails(null);
+                    setShowAllModalEvents(false);
+                  }}
                   className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                 >
                   <X className="h-5 w-5" />
@@ -783,7 +811,10 @@ const CalendarFollowUpPage = () => {
               </div>
 
               <div className="space-y-3 max-h-[60vh] overflow-y-auto no-scrollbar pr-1">
-                {(eventsByDateMap[viewingDateDetails] || []).map((ev) => (
+                {((showAllModalEvents
+                  ? eventsByDateMap[viewingDateDetails]
+                  : (eventsByDateMap[viewingDateDetails] || []).slice(0, 5)) || []
+                ).map((ev) => (
                   <div
                     key={ev.id}
                     className={`p-3.5 rounded-xl border flex items-center justify-between gap-4 ${ev.badgeColor}`}
@@ -825,6 +856,19 @@ const CalendarFollowUpPage = () => {
                     </div>
                   </div>
                 ))}
+                {(eventsByDateMap[viewingDateDetails] || []).length > 5 && (
+                  <div className="pt-1 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllModalEvents((prev) => !prev)}
+                      className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition"
+                    >
+                      {showAllModalEvents
+                        ? 'Show Less'
+                        : `+ More (${(eventsByDateMap[viewingDateDetails] || []).length - 5})`}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex justify-end">
