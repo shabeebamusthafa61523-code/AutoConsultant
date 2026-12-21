@@ -4,6 +4,7 @@ import MainLayout from '../../layouts/MainLayout';
 import Navbar from '../../components/Navbar';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import ErrorMessage from '../../components/ErrorMessage';
+import { downloadSchedulePdf } from '../../utils/schedulePdfGenerator';
 import { useAuth } from '../../context/AuthContext';
 import {
   getClassPlanningData,
@@ -24,11 +25,14 @@ import {
   Copy,
   Download,
   ExternalLink,
+  LayoutGrid,
   MessageCircle,
   Play,
   Plus,
   RefreshCw,
   Square,
+  Table,
+  Trash2,
   Users,
   X,
   Zap
@@ -80,6 +84,20 @@ const fmtDateL = (s) =>
         year: 'numeric'
       })
     : '—';
+
+const attCounts = (session) => {
+  const counts = { P: 0, L: 0, A: 0, U: 0 };
+  if (!session || !Array.isArray(session.studentIds)) return counts;
+  const att = session.attendance || {};
+  session.studentIds.forEach((stId) => {
+    const mark = att[stId];
+    if (mark === 'P') counts.P += 1;
+    else if (mark === 'L') counts.L += 1;
+    else if (mark === 'A') counts.A += 1;
+    else counts.U += 1;
+  });
+  return counts;
+};
 
 const to24h = (str, fallback = '07:00') => {
   if (!str) return fallback;
@@ -136,6 +154,7 @@ const ClassPlanningPage = () => {
   const { user, canAction } = useAuth();
   const isStaff = ['Superadmin', 'Admin', 'Manager', 'Staff'].includes(user?.role);
   const isAdmin = ['Superadmin', 'Admin'].includes(user?.role);
+  const isSuperAdmin = user?.role === 'Superadmin';
 
   const [rawSchedules, setRawSchedules] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -148,9 +167,13 @@ const ClassPlanningPage = () => {
 
   const [tab, setTab] = useState('live'); // 'live' | 'week' | 'students' | 'reports'
   const [curDate, setCurDate] = useState(todayStr());
+  const [dateMode, setDateMode] = useState('single'); // 'single' | 'range'
+  const [rangeStart, setRangeStart] = useState(todayStr());
+  const [rangeEnd, setRangeEnd] = useState(addDays(todayStr(), 6));
   const [weekStart, setWeekStart] = useState(mondayOf(todayStr()));
   const [liveInstructor, setLiveInstructor] = useState('');
   const [liveStatus, setLiveStatus] = useState('');
+  const [liveViewMode, setLiveViewMode] = useState('grid'); // 'grid' | 'table'
 
   const [stuQ, setStuQ] = useState('');
   const [stuBatch, setStuBatch] = useState('');
@@ -370,14 +393,22 @@ const ClassPlanningPage = () => {
   // Live Board computed data
   const liveList = useMemo(() => {
     return sessions
-      .filter(
-        (s) =>
-          s.dateStr === curDate &&
+      .filter((s) => {
+        const dateOk =
+          dateMode === 'range'
+            ? (!rangeStart || s.dateStr >= rangeStart) && (!rangeEnd || s.dateStr <= rangeEnd)
+            : s.dateStr === curDate;
+        return (
+          dateOk &&
           (!liveInstructor || s.instructorId === liveInstructor) &&
           (!liveStatus || sessionStatus(s) === liveStatus)
-      )
-      .sort((a, b) => mins(a.start) - mins(b.start));
-  }, [sessions, curDate, liveInstructor, liveStatus]);
+        );
+      })
+      .sort((a, b) => {
+        if (a.dateStr !== b.dateStr) return a.dateStr.localeCompare(b.dateStr);
+        return mins(a.start) - mins(b.start);
+      });
+  }, [sessions, curDate, dateMode, rangeStart, rangeEnd, liveInstructor, liveStatus]);
 
   const liveKpis = useMemo(() => {
     const uniq = new Set();
@@ -648,7 +679,9 @@ const ClassPlanningPage = () => {
 
   const saveSessionModal = async () => {
     if (!sessionModal) return;
-    if (!sessionModal.batchId) return alert('Select a batch.');
+    if (!sessionModal.batchId && (!sessionModal.studentIds || sessionModal.studentIds.length === 0)) {
+      return alert('Select a batch or at least one student.');
+    }
     if (!sessionModal.dateStr || !sessionModal.start || !sessionModal.end) {
       return alert('Date, start, and end time are required.');
     }
@@ -675,7 +708,7 @@ const ClassPlanningPage = () => {
         : 'General';
 
       const basePayload = {
-        batch: sessionModal.batchId,
+        batch: sessionModal.batchId || null,
         date: sessionModal.dateStr,
         timeSlot: `${t12(sessionModal.start)} - ${t12(sessionModal.end)}`,
         startTime: sessionModal.start,
@@ -706,6 +739,23 @@ const ClassPlanningPage = () => {
         } else {
           await bulkCreateSchedules(dates.map((d) => ({ ...basePayload, date: d })));
         }
+        const selectedStudents = students.filter((s) =>
+          (sessionModal.studentIds || []).includes(s._id)
+        );
+        downloadSchedulePdf({
+          batchName: batchObj?.name || 'Individual Session',
+          sessionLabel: batchObj?.session || '',
+          date: sessionModal.dateStr,
+          timeSlot: basePayload.timeSlot,
+          classType: sessionModal.classType,
+          instructor: basePayload.instructor,
+          vehicle: vehObj
+            ? `${vehObj.vehicleNumber}${vehObj.model ? ` (${vehObj.model})` : ''}`
+            : basePayload.vehicleNo || 'N/A',
+          remarks: basePayload.remarks,
+          students: selectedStudents,
+          repeatDates: dates
+        });
         setCurDate(sessionModal.dateStr);
         showToast(`${dates.length} session(s) scheduled`);
       }
@@ -1009,36 +1059,126 @@ const ClassPlanningPage = () => {
             {tab === 'live' && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3">
-                  <div className="flex items-center gap-1.5">
+                  {/* Single Date vs Date Range Toggle */}
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-600 p-0.5 bg-slate-50 dark:bg-slate-900">
                     <button
-                      onClick={() => setCurDate(addDays(curDate, -1))}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 text-xs font-bold"
+                      type="button"
+                      onClick={() => setDateMode('single')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                        dateMode === 'single'
+                          ? 'bg-slate-900 text-white dark:bg-indigo-600'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
                     >
-                      ‹
+                      Single Date
                     </button>
-                    <input
-                      type="date"
-                      value={curDate}
-                      onChange={(e) => e.target.value && setCurDate(e.target.value)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold"
-                    />
                     <button
-                      onClick={() => setCurDate(addDays(curDate, 1))}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 text-xs font-bold"
+                      type="button"
+                      onClick={() => setDateMode('range')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                        dateMode === 'range'
+                          ? 'bg-slate-900 text-white dark:bg-indigo-600'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
                     >
-                      ›
+                      Date Range
                     </button>
-                    {curDate !== todayStr() && (
-                      <button
-                        onClick={() => setCurDate(todayStr())}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-semibold"
-                      >
-                        Today
-                      </button>
-                    )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2 ml-auto">
+                  {dateMode === 'single' ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => setCurDate(addDays(curDate, -1))}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 text-xs font-bold"
+                      >
+                        ‹
+                      </button>
+                      <input
+                        type="date"
+                        value={curDate}
+                        onChange={(e) => e.target.value && setCurDate(e.target.value)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold"
+                      />
+                      <button
+                        onClick={() => setCurDate(addDays(curDate, 1))}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 text-xs font-bold"
+                      >
+                        ›
+                      </button>
+                      {curDate !== todayStr() && (
+                        <button
+                          onClick={() => setCurDate(todayStr())}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-semibold"
+                        >
+                          Today
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">From</span>
+                      <input
+                        type="date"
+                        value={rangeStart}
+                        onChange={(e) => setRangeStart(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold"
+                      />
+                      <span className="text-[11px] font-semibold text-slate-500">To</span>
+                      <input
+                        type="date"
+                        value={rangeEnd}
+                        onChange={(e) => setRangeEnd(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRangeStart(todayStr());
+                          setRangeEnd(addDays(todayStr(), 6));
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-semibold"
+                      >
+                        Next 7d
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const m = mondayOf(todayStr());
+                          setRangeStart(m);
+                          setRangeEnd(addDays(m, 6));
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-semibold"
+                      >
+                        This Week
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2 ml-auto items-center">
+                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-600 p-0.5 bg-slate-50 dark:bg-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => setLiveViewMode('grid')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition ${
+                          liveViewMode === 'grid'
+                            ? 'bg-slate-900 text-white dark:bg-indigo-600'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <LayoutGrid size={13} /> Grid
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLiveViewMode('table')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition ${
+                          liveViewMode === 'table'
+                            ? 'bg-slate-900 text-white dark:bg-indigo-600'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <Table size={13} /> Table
+                      </button>
+                    </div>
                     <select
                       value={liveInstructor}
                       onChange={(e) => setLiveInstructor(e.target.value)}
@@ -1068,12 +1208,20 @@ const ClassPlanningPage = () => {
 
                 <div className="flex items-center gap-2">
                   <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                    {fmtDateL(curDate)}
+                    {dateMode === 'range'
+                      ? `${fmtDateL(rangeStart)} — ${fmtDateL(rangeEnd)}`
+                      : fmtDateL(curDate)}
                   </h2>
-                  {curDate === todayStr() && (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black">
-                      TODAY
+                  {dateMode === 'range' ? (
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-black">
+                      DATE RANGE
                     </span>
+                  ) : (
+                    curDate === todayStr() && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black">
+                        TODAY
+                      </span>
+                    )
                   )}
                 </div>
 
@@ -1143,6 +1291,113 @@ const ClassPlanningPage = () => {
                       </div>
                     )}
                   </div>
+                ) : liveViewMode === 'table' ? (
+                  <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden shadow-xs">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-700 text-[11px] font-bold uppercase text-slate-500">
+                            <th className="py-2.5 px-3">Date &amp; Time</th>
+                            <th className="py-2.5 px-3">Batch / Type</th>
+                            <th className="py-2.5 px-3">Instructor</th>
+                            <th className="py-2.5 px-3">Vehicle</th>
+                            <th className="py-2.5 px-3">Students</th>
+                            <th className="py-2.5 px-3">Status</th>
+                            <th className="py-2.5 px-3 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                          {liveList.map((s) => {
+                            const st = sessionStatus(s);
+                            const stCls =
+                              st === 'Live'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : st === 'Completed'
+                                ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                                : st === 'Cancelled'
+                                ? 'bg-slate-100 text-slate-500'
+                                : st === 'Overdue'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-blue-100 text-blue-700';
+                            return (
+                              <tr key={s.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/30">
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <div className="font-semibold text-slate-800 dark:text-slate-100">
+                                    {fmtDate(s.dateStr)}
+                                  </div>
+                                  <div className="font-mono text-[11px] text-slate-500">
+                                    {t12(s.start)} – {t12(s.end)}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-slate-900 dark:text-white">
+                                    {s.batchName}
+                                  </div>
+                                  <div className="text-[11px] text-indigo-600 dark:text-indigo-400">
+                                    {s.classType}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 whitespace-nowrap">{s.instructorName}</td>
+                                <td className="py-2.5 px-3 whitespace-nowrap font-mono text-[11px]">
+                                  {s.vehicleLabel}
+                                </td>
+                                <td className="py-2.5 px-3 whitespace-nowrap font-semibold">
+                                  {s.studentIds.length}
+                                </td>
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stCls}`}>
+                                    {st === 'Overdue' ? 'Not closed' : st}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    {(st === 'Scheduled' || st === 'Overdue') && (
+                                      <button
+                                        onClick={() => handleStartSession(s)}
+                                        className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                                      >
+                                        Start
+                                      </button>
+                                    )}
+                                    {st === 'Live' && canAction('classes.complete') && (
+                                      <button
+                                        onClick={() => openComplete(s)}
+                                        className="px-2 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold"
+                                      >
+                                        Complete
+                                      </button>
+                                    )}
+                                    {st !== 'Cancelled' && (
+                                      <button
+                                        onClick={() => openAttendance(s)}
+                                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-600 text-[11px] font-semibold"
+                                      >
+                                        Attendance
+                                      </button>
+                                    )}
+                                    <button
+                                      onClick={() => setDetailsModal(s)}
+                                      className="px-2 py-1 rounded border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 text-[11px] font-semibold"
+                                    >
+                                      Details
+                                    </button>
+                                    {isSuperAdmin && (
+                                      <button
+                                        onClick={() => handleDeleteSession(s)}
+                                        className="px-2 py-1 rounded border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 text-[11px] font-semibold"
+                                      >
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {liveList.map((s) => {
@@ -1207,6 +1462,11 @@ const ClassPlanningPage = () => {
                           </div>
 
                           <div className="flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
+                            {dateMode === 'range' && (
+                              <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                                📅 {fmtDate(s.dateStr)}
+                              </span>
+                            )}
                             <span>👤 {s.instructorName}</span>
                             <span>🚗 {s.vehicleLabel}</span>
                             <span>🎓 {s.studentIds.length} students</span>
@@ -1340,7 +1600,7 @@ const ClassPlanningPage = () => {
                                 >
                                   Restore
                                 </button>
-                                {isAdmin && (
+                                {isAdmin && !isSuperAdmin && (
                                   <button
                                     onClick={() => handleDeleteSession(s)}
                                     className="px-2.5 py-1.5 rounded-lg text-red-600 text-xs font-semibold"
@@ -1356,6 +1616,14 @@ const ClassPlanningPage = () => {
                             >
                               Details
                             </button>
+                            {isSuperAdmin && (
+                              <button
+                                onClick={() => handleDeleteSession(s)}
+                                className="px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 text-xs font-semibold flex items-center gap-1"
+                              >
+                                <Trash2 size={12} /> Delete
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -1845,7 +2113,9 @@ const ClassPlanningPage = () => {
             </div>
             <div className="p-5 overflow-y-auto space-y-3 text-xs flex-1">
               <div>
-                <label className="block font-bold mb-1">Select Batch *</label>
+                <label className="block font-bold mb-1">
+                  Select Batch <span className="font-normal text-slate-400">(Optional — leave empty for individual students)</span>
+                </label>
                 <select
                   value={sessionModal.batchId}
                   onChange={(e) => {
@@ -1862,23 +2132,24 @@ const ClassPlanningPage = () => {
                         (b?.vehicleRef && String(v._id) === String(b.vehicleRef)) ||
                         v.vehicleNumber?.toLowerCase() === String(b?.vehicleNo || '').toLowerCase()
                     );
-                    const batchStus =
-                      !sessionModal.id && b
+                    const batchStus = !sessionModal.id
+                      ? b
                         ? students
                             .filter(
                               (st) =>
-                                String(st.batch) === bId &&
+                                String(st.batch?._id || st.batch || '') === bId &&
                                 !st.courseCompleted &&
                                 st.currentStatus !== 'Dropped'
                             )
                             .map((st) => String(st._id))
-                        : sessionModal.studentIds;
+                        : []
+                      : sessionModal.studentIds;
 
                     setSessionModal({
                       ...sessionModal,
                       batchId: bId,
-                      start: to24h(b?.startTime, parsed.start),
-                      end: to24h(b?.endTime, parsed.end),
+                      start: b ? to24h(b?.startTime, parsed.start) : sessionModal.start,
+                      end: b ? to24h(b?.endTime, parsed.end) : sessionModal.end,
                       instructorId: matchedInst ? String(matchedInst._id) : sessionModal.instructorId,
                       vehicleId: matchedVeh ? String(matchedVeh._id) : sessionModal.vehicleId,
                       studentIds: batchStus,
@@ -1887,7 +2158,7 @@ const ClassPlanningPage = () => {
                   }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
                 >
-                  <option value="">— Select batch —</option>
+                  <option value="">— No Batch / Individual Students —</option>
                   {batches.map((b) => (
                     <option key={b._id} value={String(b._id)}>
                       {b.name || b.batchName} ({b.session || 'General'})
@@ -2022,7 +2293,7 @@ const ClassPlanningPage = () => {
                       if (
                         sessionModal.batchOnly &&
                         sessionModal.batchId &&
-                        String(st.batch) !== sessionModal.batchId &&
+                        String(st.batch?._id || st.batch || '') !== sessionModal.batchId &&
                         !sessionModal.studentIds.includes(sid)
                       ) {
                         return false;
@@ -2579,6 +2850,20 @@ const ClassPlanningPage = () => {
                 )}
               </div>
             </div>
+            {isSuperAdmin && (
+              <div className="px-5 py-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 flex justify-end">
+                <button
+                  onClick={async () => {
+                    const target = detailsModal;
+                    await handleDeleteSession(target);
+                    setDetailsModal(null);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Trash2 size={13} /> Delete Session
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

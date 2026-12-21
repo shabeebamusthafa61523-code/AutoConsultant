@@ -12,6 +12,7 @@ import ConfirmDeleteModal from '../../components/ConfirmDeleteModal';
 import Badge from '../../components/Badge';
 import StatCard from '../../components/StatCard';
 import QuickClassTab from './QuickClassTab';
+import { downloadSchedulePdf } from '../../utils/schedulePdfGenerator';
 import { useAuth } from '../../context/AuthContext';
 import {
   getClasses,
@@ -651,6 +652,7 @@ const ClassListPage = () => {
       (s) => s.batch === defaultBatch?._id || s.batch?._id === defaultBatch?._id
     );
 
+    setScheduleBatchOnly(Boolean(defaultBatch?._id));
     setScheduleFormData({
       batch: defaultBatch?._id || '',
       date: new Date().toISOString().split('T')[0],
@@ -669,8 +671,8 @@ const ClassListPage = () => {
 
   const handleSubmitSchedule = async (e) => {
     e.preventDefault();
-    if (!scheduleFormData.batch) {
-      setScheduleFormError('Please select a batch.');
+    if (!scheduleFormData.batch && (!scheduleFormData.students || scheduleFormData.students.length === 0)) {
+      setScheduleFormError('Please select a batch or at least one student.');
       return;
     }
     if (!scheduleFormData.date) {
@@ -681,7 +683,27 @@ const ClassListPage = () => {
     try {
       setScheduleSubmitting(true);
       setScheduleFormError(null);
-      await createSchedule(scheduleFormData);
+      await createSchedule({
+        ...scheduleFormData,
+        batch: scheduleFormData.batch || null
+      });
+      const selectedBatch = batches.find((b) => b._id === scheduleFormData.batch);
+      const selectedInstructor = instructors.find((i) => i._id === scheduleFormData.instructorRef);
+      const selectedVehicle = vehicles.find((v) => v._id === scheduleFormData.vehicleRef);
+      const selectedStudents = students.filter((s) => (scheduleFormData.students || []).includes(s._id));
+      downloadSchedulePdf({
+        batchName: selectedBatch?.name || 'Individual Session',
+        sessionLabel: selectedBatch?.session || '',
+        date: scheduleFormData.date,
+        timeSlot: scheduleFormData.timeSlot,
+        classType: scheduleFormData.classType,
+        instructor: selectedInstructor?.name || scheduleFormData.instructor || 'Unassigned',
+        vehicle: selectedVehicle
+          ? `${selectedVehicle.vehicleNumber}${selectedVehicle.model ? ` (${selectedVehicle.model})` : ''}`
+          : scheduleFormData.vehicleNo || 'N/A',
+        remarks: scheduleFormData.remarks,
+        students: selectedStudents
+      });
       setAddScheduleModalOpen(false);
       fetchSchedulesData();
     } catch (err) {
@@ -761,9 +783,17 @@ const ClassListPage = () => {
 
   // State for Schedule modal student filter
   const [scheduleStudentSearch, setScheduleStudentSearch] = useState('');
+  const [scheduleBatchOnly, setScheduleBatchOnly] = useState(true);
 
-  // All students for Schedule modal (lists all students in database with live search)
+  // All students for Schedule modal (filters by batch when Batch only is checked + live search)
   const allStudentsForSchedule = students.filter((s) => {
+    if (scheduleBatchOnly && scheduleFormData.batch) {
+      const stuBatchId = String(s.batch?._id || s.batch || '');
+      const alreadySelected = (scheduleFormData.students || []).includes(s._id);
+      if (stuBatchId !== String(scheduleFormData.batch) && !alreadySelected) {
+        return false;
+      }
+    }
     if (!scheduleStudentSearch.trim()) return true;
     const term = scheduleStudentSearch.toLowerCase();
     return (
@@ -2336,17 +2366,20 @@ const ClassListPage = () => {
           {/* Batch Selector */}
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Select Batch <span className="text-red-500">*</span>
+              Select Batch <span className="font-normal text-slate-400">(Optional — leave empty for individual students)</span>
             </label>
             <select
-              required
               value={scheduleFormData.batch}
               onChange={(e) => {
-                const b = batches.find((x) => x._id === e.target.value);
-                const batchStus = students.filter((s) => s.batch === b?._id || s.batch?._id === b?._id);
+                const bId = e.target.value;
+                const b = batches.find((x) => x._id === bId);
+                const batchStus = b
+                  ? students.filter((s) => String(s.batch?._id || s.batch || '') === String(b._id))
+                  : [];
+                setScheduleBatchOnly(Boolean(bId));
                 setScheduleFormData({
                   ...scheduleFormData,
-                  batch: e.target.value,
+                  batch: bId,
                   timeSlot: b ? `${b.startTime || '07:00 AM'} - ${b.endTime || '08:30 AM'}` : scheduleFormData.timeSlot,
                   instructor: b?.instructor || scheduleFormData.instructor,
                   students: batchStus.map((s) => s._id)
@@ -2354,7 +2387,7 @@ const ClassListPage = () => {
               }}
               className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-md text-xs bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
             >
-              <option value="">-- Choose Batch --</option>
+              <option value="">-- No Batch / Individual Students --</option>
               {batches.map((b) => (
                 <option key={b._id} value={b._id}>
                   {b.name} ({b.session || 'Session'})
@@ -2496,16 +2529,29 @@ const ClassListPage = () => {
               </div>
             </div>
 
-            {/* Quick Live Search Filter */}
-            <div className="relative mb-2">
-              <Search className="absolute left-2.5 top-2 text-slate-400" size={14} />
-              <input
-                type="text"
-                value={scheduleStudentSearch}
-                onChange={(e) => setScheduleStudentSearch(e.target.value)}
-                placeholder="Search all students by name, ID, or phone..."
-                className="w-full pl-8 pr-3 py-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 rounded-md text-xs"
-              />
+            {/* Quick Live Search Filter + Batch Only Toggle */}
+            <div className="flex items-center gap-2 mb-2">
+              <div className="relative flex-1">
+                <Search className="absolute left-2.5 top-2 text-slate-400" size={14} />
+                <input
+                  type="text"
+                  value={scheduleStudentSearch}
+                  onChange={(e) => setScheduleStudentSearch(e.target.value)}
+                  placeholder="Search students by name, ID, or phone..."
+                  className="w-full pl-8 pr-3 py-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 rounded-md text-xs"
+                />
+              </div>
+              {scheduleFormData.batch && (
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={scheduleBatchOnly}
+                    onChange={(e) => setScheduleBatchOnly(e.target.checked)}
+                    className="rounded border-slate-300 text-red-600 focus:ring-red-500"
+                  />
+                  Batch only
+                </label>
+              )}
             </div>
 
             <div className="max-h-44 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-md p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 bg-slate-50/50 dark:bg-slate-900/50">
