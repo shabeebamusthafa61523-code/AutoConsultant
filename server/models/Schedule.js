@@ -5,7 +5,7 @@ const scheduleSchema = new mongoose.Schema(
     batch: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Batch',
-      required: [true, 'Batch reference is required'],
+      default: null,
       index: true
     },
     date: {

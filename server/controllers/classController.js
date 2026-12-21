@@ -623,9 +623,9 @@ const createSchedule = async (req, res, next) => {
       remarks
     } = req.body;
 
-    if (!batch) {
+    if (!batch && (!Array.isArray(students) || students.length === 0)) {
       res.status(400);
-      throw new Error('Batch reference is required');
+      throw new Error('Please select a batch or at least one student.');
     }
     if (!date) {
       res.status(400);
@@ -633,7 +633,7 @@ const createSchedule = async (req, res, next) => {
     }
 
     const schedule = await Schedule.create({
-      batch,
+      batch: batch || null,
       date: new Date(date),
       day: new Date(date).toLocaleDateString('en-US', { weekday: 'long' }),
       timeSlot: timeSlot || '07:00 AM - 08:30 AM',
@@ -1473,7 +1473,7 @@ const bulkCreateSchedules = async (req, res, next) => {
 
     const created = await Schedule.insertMany(
       sessions.map((s) => ({
-        batch: s.batch,
+        batch: s.batch || null,
         date: new Date(s.date),
         day: s.day || new Date(s.date).toLocaleDateString('en-US', { weekday: 'short' }),
         timeSlot: s.timeSlot,

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
+import { exportCurrentPageToPdf } from '../utils/pagePdfExporter';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { globalSearch } from '../services/studentService';
@@ -25,7 +26,8 @@ import {
   AlertCircle,
   Loader2,
   Bell,
-  CheckCheck
+  CheckCheck,
+  FileDown
 } from 'lucide-react';
 
 const STAFF_ROLES = ['Superadmin', 'Admin', 'Manager', 'Staff'];
@@ -45,6 +47,8 @@ const Navbar = ({ title }) => {
   const { isDark, toggleTheme } = useTheme();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const isOfficeStaff = STAFF_ROLES.includes(user?.role);
   const isStudentUser = user?.role === 'Student';
@@ -365,6 +369,33 @@ const Navbar = ({ title }) => {
             )}
           </div>
         )}
+
+        {/* Download Current Page PDF */}
+        <button
+          type="button"
+          data-pdf-ignore="true"
+          disabled={exportingPdf}
+          onClick={async () => {
+            try {
+              setExportingPdf(true);
+              await exportCurrentPageToPdf({
+                title: title || 'BENZ CRM',
+                routePath: location.pathname
+              });
+            } finally {
+              setExportingPdf(false);
+            }
+          }}
+          title="Download this page as PDF"
+          className="px-3 py-1.5 rounded-full bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/50 transition flex items-center gap-1.5 border border-red-200 dark:border-red-800 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
+        >
+          {exportingPdf ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <FileDown size={14} />
+          )}
+          <span className="hidden sm:inline">{exportingPdf ? 'Exporting...' : 'PDF'}</span>
+        </button>
 
         {/* Light / Dark Mode Toggle */}
         <button

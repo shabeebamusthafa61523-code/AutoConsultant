@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import Modal from './Modal';
 import { CalendarPlus, AlertCircle } from 'lucide-react';
+import { downloadSchedulePdf } from '../utils/schedulePdfGenerator';
 
 const AddScheduleModal = ({
   isOpen,
@@ -63,6 +64,18 @@ const AddScheduleModal = ({
       await onAddSchedule({
         ...formData,
         day: dayName
+      });
+      const selectedStudents = students.filter((s) => (formData.studentIds || []).includes(s._id));
+      downloadSchedulePdf({
+        batchName: batch?.name || 'Batch',
+        sessionLabel: batch?.session || '',
+        date: formData.date,
+        timeSlot: formData.timeSlot,
+        classType: formData.classType,
+        instructor: formData.instructor || 'Unassigned',
+        vehicle: formData.vehicleNo || 'N/A',
+        remarks: formData.remarks,
+        students: selectedStudents
       });
       onClose();
     } catch (err) {
